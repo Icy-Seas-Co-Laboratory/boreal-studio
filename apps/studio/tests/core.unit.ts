@@ -1,10 +1,11 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { evaluate, frameTime, interpolateColor, keyframe, sample } from '../../../packages/animation';
 import { forward, inverse, splitAntimeridian, viewport } from '../../../packages/geography/projections';
 import { routeGeometry } from '../../../packages/geography/routes';
 import { parseProject, serializeProject } from '../../../packages/project';
 import { capabilities } from '../../../packages/renderer';
-import { alaskaLocator, arcticExpedition, drawOn, freshShot, projectFrom } from '../../../packages/scene/examples';
+import { alaskaLocator, drawOn, freshShot, projectFrom } from '../../../packages/scene/examples';
 import { makeLayer, orderedLayers, type Track } from '../../../packages/scene';
 
 describe('authoritative geographic transforms', () => {
@@ -88,6 +89,10 @@ describe('deterministic animation', () => {
     expect(evaluate(shot, 100).geographicTime).toBe(43200000);
   });
 });
+
+const arcticExpedition = () => parseProject(readFileSync(
+  new URL('../../../assets/examples/Arctic Expedition.boreal', import.meta.url), 'utf8'
+));
 
 describe('portable projects and renderer capabilities', () => {
   it.each([arcticExpedition, alaskaLocator])('round-trips the %p example with its stable identifiers', (example) => {

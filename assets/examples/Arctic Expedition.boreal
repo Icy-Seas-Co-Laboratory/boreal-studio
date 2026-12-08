@@ -1,0 +1,264 @@
+{
+  "schemaVersion": 1,
+  "id": "183ea4d9-516f-41f0-b1d0-cb934bc721e8",
+  "name": "Arctic Expedition",
+  "activeShot": "9aa675f8-f005-47a2-a0cc-6676d5f16458",
+  "shots": [
+    {
+      "id": "9aa675f8-f005-47a2-a0cc-6676d5f16458",
+      "name": "Arctic Crossing",
+      "width": 3840,
+      "height": 2160,
+      "rate": {
+        "numerator": 24,
+        "denominator": 1
+      },
+      "frames": 360,
+      "projection": "EPSG:3413",
+      "renderer": "projected",
+      "background": {
+        "type": "transparent"
+      },
+      "camera": {
+        "longitude": -45,
+        "latitude": 90,
+        "scale": 1,
+        "bearing": -20
+      },
+      "layers": [
+        {
+          "id": "8ec61b52-da7f-4ec5-a31f-cfd415281115",
+          "name": "Expedition Route",
+          "kind": "route",
+          "visible": true,
+          "locked": false,
+          "points": [
+            [
+              -166,
+              66
+            ],
+            [
+              -156,
+              72
+            ],
+            [
+              -141,
+              75.7
+            ],
+            [
+              -116,
+              78
+            ],
+            [
+              -97,
+              82
+            ],
+            [
+              -72,
+              81
+            ],
+            [
+              -47,
+              76.4
+            ],
+            [
+              -24,
+              73
+            ]
+          ],
+          "style": {
+            "color": "#ffc274",
+            "fill": "#33454a",
+            "opacity": 1,
+            "fillOpacity": 1,
+            "width": 3.1,
+            "size": 15,
+            "dash": false,
+            "halo": true,
+            "reveal": 1
+          }
+        },
+        {
+          "id": "dcfa47a1-5eeb-4936-b740-66b51c27ccba",
+          "name": "Geographic labels",
+          "kind": "label",
+          "visible": true,
+          "locked": false,
+          "style": {
+            "color": "#ced9db",
+            "fill": "#33454a",
+            "opacity": 1,
+            "fillOpacity": 1,
+            "width": 1.2,
+            "size": 20,
+            "dash": false,
+            "halo": true,
+            "reveal": 1
+          }
+        },
+        {
+          "id": "033a5426-26f2-4cf8-8602-791d6d793581",
+          "name": "Coastlines",
+          "kind": "line",
+          "visible": true,
+          "locked": false,
+          "source": {
+            "id": "natural-earth/coastlines",
+            "version": "5.1.2"
+          },
+          "style": {
+            "color": "#a9c6bc",
+            "fill": "#33454a",
+            "opacity": 0.93,
+            "fillOpacity": 1,
+            "width": 1.25,
+            "size": 15,
+            "dash": false,
+            "halo": true,
+            "reveal": 1
+          }
+        },
+        {
+          "id": "2d907fff-7a4f-485e-9d6e-8dcbecc269ed",
+          "name": "Arctic Circle",
+          "kind": "circle",
+          "visible": true,
+          "locked": false,
+          "style": {
+            "color": "#7ea9b3",
+            "fill": "#33454a",
+            "opacity": 0.75,
+            "fillOpacity": 1,
+            "width": 1.2,
+            "size": 15,
+            "dash": true,
+            "halo": true,
+            "reveal": 1
+          }
+        },
+        {
+          "id": "62652670-5dba-4883-89ef-225d7116c29e",
+          "name": "Land",
+          "kind": "fill",
+          "visible": true,
+          "locked": false,
+          "source": {
+            "id": "natural-earth/land",
+            "version": "5.1.2"
+          },
+          "style": {
+            "color": "#a8bfc1",
+            "fill": "#36464a",
+            "opacity": 1,
+            "fillOpacity": 0.9,
+            "width": 1.2,
+            "size": 15,
+            "dash": false,
+            "halo": true,
+            "reveal": 1
+          }
+        },
+        {
+          "id": "8b43fe21-e53e-4c14-8d0c-de594ffbd2f2",
+          "name": "Graticule",
+          "kind": "grid",
+          "visible": true,
+          "locked": false,
+          "style": {
+            "color": "#79a2ae",
+            "fill": "#33454a",
+            "opacity": 0.23,
+            "fillOpacity": 1,
+            "width": 0.8,
+            "size": 15,
+            "dash": false,
+            "halo": true,
+            "reveal": 1
+          }
+        }
+      ],
+      "tracks": [
+        {
+          "id": "48c9ca52-5fb7-4787-b92e-270328dc41db",
+          "target": "8ec61b52-da7f-4ec5-a31f-cfd415281115",
+          "property": "reveal",
+          "interpolation": "linear",
+          "keys": [
+            {
+              "frame": 12,
+              "value": 0
+            },
+            {
+              "frame": 252,
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "901e5c91-4e91-462b-af8f-96a2136c4236",
+          "target": "camera",
+          "property": "scale",
+          "interpolation": "ease-in-out",
+          "keys": [
+            {
+              "frame": 0,
+              "value": 1
+            },
+            {
+              "frame": 148,
+              "value": 1.13
+            },
+            {
+              "frame": 359,
+              "value": 1.02
+            }
+          ]
+        },
+        {
+          "id": "50f8e48b-c89a-46d6-a092-fa873b096e9c",
+          "target": "camera",
+          "property": "bearing",
+          "interpolation": "ease-in-out",
+          "keys": [
+            {
+              "frame": 0,
+              "value": -22
+            },
+            {
+              "frame": 359,
+              "value": -7
+            }
+          ]
+        },
+        {
+          "id": "bfcf76c5-736e-4853-ae5a-5f5c7d160682",
+          "target": "dcfa47a1-5eeb-4936-b740-66b51c27ccba",
+          "property": "opacity",
+          "interpolation": "ease-in-out",
+          "keys": [
+            {
+              "frame": 0,
+              "value": 0
+            },
+            {
+              "frame": 34,
+              "value": 1
+            },
+            {
+              "frame": 320,
+              "value": 1
+            },
+            {
+              "frame": 359,
+              "value": 0
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "assets": {},
+  "attribution": [
+    "Made with Natural Earth"
+  ]
+}

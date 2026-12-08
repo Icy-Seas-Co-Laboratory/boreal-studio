@@ -49,6 +49,14 @@ test('creates, animates, reopens and exports a 4K Arctic route', async ({ page }
   await loaded(page);
   await expect(page.getByRole('combobox', { name: 'Projection' })).toHaveValue('EPSG:3413');
   await expect(page.getByRole('combobox', { name: 'Resolution preset' })).toHaveValue('3840x2160');
+  await page.getByRole('button', { name: 'Polar Fieldwork', exact: true }).click();
+  const example = await download(page, () => page.getByRole('button', { name: 'Save Arctic Expedition copy…' }).click());
+  const bundledExample = JSON.parse(await readFile(
+    new URL('../../../assets/examples/Arctic Expedition.boreal', import.meta.url), 'utf8'
+  )) as Project;
+  expect(example.name).toBe('Arctic Expedition.boreal');
+  expect(JSON.parse(example.bytes.toString())).toEqual({ ...bundledExample, id: expect.any(String) });
+  await expect(page.getByRole('button', { name: 'Polar Fieldwork', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Draw expedition route' }).click();
   const map = page.getByRole('application', { name: 'Interactive map canvas' });
   const box = (await map.boundingBox())!;

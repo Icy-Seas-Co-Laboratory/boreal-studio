@@ -21,7 +21,7 @@ Open [the local editor](http://127.0.0.1:1420). For the native window and video 
 4. Scrub the ruler or press Space to preview. The flags set the work area and the loop control toggles repetition. Save a `.boreal` file using the toolbar.
 5. Choose **Export**. Select **PNG sequence** or **ProRes 4444 MOV** in the desktop app. A browser sequence downloads as a ZIP. Choose a render pass to export only a specific layer or group. Use the shot rate from `sequence.json` when importing image sequences into an editor.
 
-The project menu includes **Arctic Expedition** and **Alaska Locator**. The Sources tab offers bundled Natural Earth datasets. In Assets, import WGS 84 GeoJSON or a comma-delimited route CSV with `longitude` and `latitude` columns in travel order.
+The project menu includes **Arctic Expedition** and **Alaska Locator**. Arctic Expedition opens by default, and **Save Arctic Expedition copy…** saves a fresh copy from any project. The [standalone project](assets/examples/Arctic%20Expedition.boreal) also ships in the desktop bundle’s `examples` resources. The Sources tab offers bundled Natural Earth datasets. In Assets, import WGS 84 GeoJSON or a comma-delimited route CSV with `longitude` and `latitude` columns in travel order.
 
 ## Build and verify
 

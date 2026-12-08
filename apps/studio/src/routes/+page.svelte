@@ -16,11 +16,12 @@
   import { clamp, overview } from '../../../../packages/geography/projections';
   import { parseProject, projectLimit, serializeProject } from '../../../../packages/project';
   import { projectedRenderer, type SceneRenderer } from '../../../../packages/renderer';
-  import { alaskaLocator, applyPreset, arcticExpedition, drawOn, freshShot, presets, projectFrom } from '../../../../packages/scene/examples';
+  import { alaskaLocator, applyPreset, drawOn, freshShot, presets, projectFrom } from '../../../../packages/scene/examples';
   import {
     geoJSON, makeLayer, makeStyle, projections, uid, type Camera as SceneCamera, type Coordinate, type FeatureCollection, type Layer,
     type Project, type Projection, type Property, type Shot, type Style, type Track
   } from '../../../../packages/scene';
+  import arcticExpeditionFile from '../../../../assets/examples/Arctic Expedition.boreal?raw';
   import Timeline from '../lib/Timeline.svelte';
   import Inspector from '../lib/Inspector.svelte';
   import { exportShot, type Format } from '../lib/export';
@@ -29,6 +30,9 @@
   const recoveryKey = 'boreal-recovery-v1';
   const layoutKey = 'boreal-layout-v1';
   const defaultCatalog = asset('geography/catalog.json');
+  function arcticExpedition(): Project {
+    return { ...parseProject(arcticExpeditionFile), id: uid() };
+  }
   const initial = arcticExpedition();
   let project = $state.raw<Project>(initial);
   let undo = $state.raw<Project[]>([]);
@@ -198,6 +202,12 @@
     replace(next);
     if (!alaska) { frame = 184; selection = [next.shots[0].layers[0].id]; }
     status('Example opened');
+  }
+  async function saveArcticExample() {
+    menu = null;
+    try {
+      if (await saveProject(arcticExpedition())) status('Example copy saved');
+    } catch (reason) { fail(reason); }
   }
   function switchShot(id: string) {
     if (shot.id === id) return;
@@ -858,6 +868,7 @@
           <span class="menu-label">EXAMPLE PROJECTS</span>
           <button onclick={() => example(false)}><Clapperboard size={15} /> Arctic Expedition</button>
           <button onclick={() => example(true)}><Clapperboard size={15} /> Alaska Locator</button>
+          <button onclick={saveArcticExample}><ArrowDownToLine size={15} /> Save Arctic Expedition copy…</button>
           {#if pendingRecovery}
             <div class="menu-divider"></div>
             <button onclick={async () => { if (pendingRecovery && await mayReplace()) { replace($state.snapshot(pendingRecovery), undefined, true); pendingRecovery = undefined; status('Recovery restored'); } }}><Undo2 size={15} /> Restore autosave</button>

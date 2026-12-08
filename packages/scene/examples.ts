@@ -53,27 +53,6 @@ export function drawOn(shot: Shot, layer: Layer, from: number, to: number) {
   keyframe(shot, layer.id, 'reveal', to, 1);
   shot.tracks.find((track) => track.target === layer.id && track.property === 'reveal')!.interpolation = 'linear';
 }
-export function arcticExpedition() {
-  const shot = freshShot('Arctic Crossing');
-  shot.camera.bearing = -20;
-  const route = makeLayer('Expedition Route', 'route', {
-    points: [[-166, 66], [-156, 72], [-141, 75.7], [-116, 78], [-97, 82], [-72, 81], [-47, 76.4], [-24, 73]],
-    style: makeStyle({ color: '#ffc274', width: 3.1 })
-  });
-  shot.layers.unshift(route);
-  drawOn(shot, route, 12, 252);
-  keyframe(shot, 'camera', 'scale', 0, 1);
-  keyframe(shot, 'camera', 'scale', 148, 1.13);
-  keyframe(shot, 'camera', 'scale', 359, 1.02);
-  keyframe(shot, 'camera', 'bearing', 0, -22);
-  keyframe(shot, 'camera', 'bearing', 359, -7);
-  const labels = shot.layers.find((layer) => layer.kind === 'label')!;
-  keyframe(shot, labels.id, 'opacity', 0, 0);
-  keyframe(shot, labels.id, 'opacity', 34, 1);
-  keyframe(shot, labels.id, 'opacity', 320, 1);
-  keyframe(shot, labels.id, 'opacity', 359, 0);
-  return projectFrom(shot, 'Arctic Expedition');
-}
 export function alaskaLocator() {
   const shot = freshShot('Alaska Locator');
   shot.projection = 'EPSG:3338';
