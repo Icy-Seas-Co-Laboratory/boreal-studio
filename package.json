@@ -1,0 +1,20 @@
+{
+  "name": "boreal-studio",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "apps/studio"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w boreal-editor",
+    "build": "npm run build -w boreal-editor",
+    "check": "npm run check -w boreal-editor",
+    "test": "npm run test -w boreal-editor",
+    "test:e2e": "npm run test:e2e -w boreal-editor",
+    "desktop:dev": "npm run tauri -w boreal-editor -- dev",
+    "desktop:build": "npm run tauri -w boreal-editor -- build"
+  },
+  "engines": {
+    "node": ">=22.12"
+  }
+}

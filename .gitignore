@@ -1,0 +1,10 @@
+node_modules/
+.svelte-kit/
+apps/studio/build/
+target/
+test-results/
+playwright-report/
+.DS_Store
+.vscode/
+
+apps/studio/src-tauri/gen/

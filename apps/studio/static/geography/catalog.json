@@ -1,0 +1,152 @@
+{
+  "schemaVersion": 1,
+  "entries": [
+    {
+      "id": "natural-earth/land",
+      "name": "Land",
+      "version": "5.1.2",
+      "category": "Physical",
+      "kind": "fill",
+      "coverage": "Global",
+      "description": "Land from Natural Earth’s global vector collection.",
+      "scale": "1:50m",
+      "crs": "EPSG:4326",
+      "license": "Public domain",
+      "attribution": "Made with Natural Earth",
+      "source": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_50m_land.geojson",
+      "asset": "land.geojson",
+      "bytes": 1524445,
+      "sha256": "b2e3529de8bfc9c00913da36c60b1654acb913cd43b3e763d30b273adaffd643",
+      "renderers": [
+        "projected"
+      ],
+      "dependencies": []
+    },
+    {
+      "id": "natural-earth/coastlines",
+      "name": "Coastlines",
+      "version": "5.1.2",
+      "category": "Physical",
+      "kind": "line",
+      "coverage": "Global",
+      "description": "Coastlines from Natural Earth’s global vector collection.",
+      "scale": "1:50m",
+      "crs": "EPSG:4326",
+      "license": "Public domain",
+      "attribution": "Made with Natural Earth",
+      "source": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_50m_coastline.geojson",
+      "asset": "coastlines.geojson",
+      "bytes": 1521335,
+      "sha256": "dc6248954a41fb2981ff48b7e7ac7ba4be9a4e741bc66434adb11d06065eede4",
+      "renderers": [
+        "projected"
+      ],
+      "dependencies": []
+    },
+    {
+      "id": "natural-earth/lakes",
+      "name": "Lakes",
+      "version": "5.1.2",
+      "category": "Hydrology",
+      "kind": "fill",
+      "coverage": "Global",
+      "description": "Lakes from Natural Earth’s global vector collection.",
+      "scale": "1:50m",
+      "crs": "EPSG:4326",
+      "license": "Public domain",
+      "attribution": "Made with Natural Earth",
+      "source": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_50m_lakes.geojson",
+      "asset": "lakes.geojson",
+      "bytes": 491317,
+      "sha256": "fdcef9b83a833399cb13072d9ad992dafa6860df4ac6c8c31d0870e892a6079c",
+      "renderers": [
+        "projected"
+      ],
+      "dependencies": []
+    },
+    {
+      "id": "natural-earth/rivers",
+      "name": "Rivers",
+      "version": "5.1.2",
+      "category": "Hydrology",
+      "kind": "line",
+      "coverage": "Global",
+      "description": "Rivers from Natural Earth’s global vector collection.",
+      "scale": "1:50m",
+      "crs": "EPSG:4326",
+      "license": "Public domain",
+      "attribution": "Made with Natural Earth",
+      "source": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_50m_rivers_lake_centerlines.geojson",
+      "asset": "rivers.geojson",
+      "bytes": 632102,
+      "sha256": "8498a87fe05abb3f4262f2ea4f3a11693d0a02ae3d1214bca8dc7250dce1eeaa",
+      "renderers": [
+        "projected"
+      ],
+      "dependencies": []
+    },
+    {
+      "id": "natural-earth/boundaries",
+      "name": "National boundaries",
+      "version": "5.1.2",
+      "category": "Cultural",
+      "kind": "line",
+      "coverage": "Global",
+      "description": "National boundaries from Natural Earth’s global vector collection.",
+      "scale": "1:50m",
+      "crs": "EPSG:4326",
+      "license": "Public domain",
+      "attribution": "Made with Natural Earth",
+      "source": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_50m_admin_0_boundary_lines_land.geojson",
+      "asset": "boundaries.geojson",
+      "bytes": 477271,
+      "sha256": "74d61eeb07071d111fb2e14f7f7e05b2182c4930896302257d94bbac967030e8",
+      "renderers": [
+        "projected"
+      ],
+      "dependencies": []
+    },
+    {
+      "id": "natural-earth/places",
+      "name": "Populated places",
+      "version": "5.1.2",
+      "category": "Cultural",
+      "kind": "label",
+      "coverage": "Global",
+      "description": "Populated places from Natural Earth’s global vector collection.",
+      "scale": "1:110m",
+      "crs": "EPSG:4326",
+      "license": "Public domain",
+      "attribution": "Made with Natural Earth",
+      "source": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_110m_populated_places_simple.geojson",
+      "asset": "places.geojson",
+      "bytes": 30415,
+      "sha256": "626f6278ec41cc36e9e54750979452a8b750022ab7f350772a5e0420aba6ce0d",
+      "renderers": [
+        "projected"
+      ],
+      "dependencies": []
+    },
+    {
+      "id": "natural-earth/alaska",
+      "name": "Alaska",
+      "version": "5.1.2",
+      "category": "Cultural",
+      "kind": "fill",
+      "coverage": "Alaska, USA",
+      "description": "Alaska from Natural Earth’s global vector collection.",
+      "scale": "1:50m",
+      "crs": "EPSG:4326",
+      "license": "Public domain",
+      "attribution": "Made with Natural Earth",
+      "source": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_50m_admin_1_states_provinces_lakes.geojson",
+      "asset": "alaska.geojson",
+      "bytes": 73291,
+      "sha256": "2be9f8cc9355ef876280e3d42e4a2c9d41d4f23320c9fc42ae8cb0b2b9586acc",
+      "renderers": [
+        "projected"
+      ],
+      "dependencies": []
+    }
+  ]
+}

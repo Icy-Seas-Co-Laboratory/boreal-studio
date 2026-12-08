@@ -1,0 +1,193 @@
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { expect, test, type Page } from '@playwright/test';
+import { unzipSync } from 'fflate';
+import { PNG } from 'pngjs';
+import type { Project } from '../../../packages/scene';
+
+async function loaded(page: Page) {
+  await expect(page.locator('.status-ready')).toHaveText('Ready');
+}
+async function seek(page: Page, frame: number, last = 359) {
+  const ruler = page.getByRole('slider', { name: 'Playhead' });
+  const box = (await ruler.boundingBox())!;
+  await ruler.click({ position: { x: Math.max(1, Math.min(box.width - 1, box.width * frame / last)), y: 10 } });
+  await expect(ruler).toHaveAttribute('aria-valuenow', String(frame));
+}
+async function download(page: Page, trigger: () => Promise<void>) {
+  const pending = page.waitForEvent('download', { timeout: 30000 });
+  await trigger();
+  const result = await pending;
+  const path = (await result.path())!;
+  return { bytes: await readFile(path), path, name: result.suggestedFilename() };
+}
+async function exportStill(page: Page) {
+  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Export format' }).selectOption('png');
+  return download(page, () => page.getByRole('dialog').getByRole('button', { name: 'Export', exact: true }).click());
+}
+function alphaStats(png: PNG) {
+  let clear = 0, opaque = 0, edge = 0, amber = 0;
+  for (let i = 0; i < png.data.length; i += 4) {
+    const [r, g, b, a] = [png.data[i], png.data[i + 1], png.data[i + 2], png.data[i + 3]];
+    if (a === 0) clear++;
+    else if (a === 255) opaque++;
+    else edge++;
+    if (a > 125 && r > 180 && r > g * 1.18 && g > b * 1.2) amber++;
+  }
+  return { clear, opaque, edge, amber };
+}
+
+test('creates, animates, reopens and exports a 4K Arctic route', async ({ page }) => {
+  const errors: Error[] = [];
+  page.on('pageerror', (error) => errors.push(error));
+  await page.goto('/');
+  await loaded(page);
+  await page.getByRole('button', { name: 'New project', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Project name' }).fill('Polar Fieldwork');
+  await page.getByRole('button', { name: 'Create project' }).click();
+  await loaded(page);
+  await expect(page.getByRole('combobox', { name: 'Projection' })).toHaveValue('EPSG:3413');
+  await expect(page.getByRole('combobox', { name: 'Resolution preset' })).toHaveValue('3840x2160');
+  await page.getByRole('button', { name: 'Draw expedition route' }).click();
+  const map = page.getByRole('application', { name: 'Interactive map canvas' });
+  const box = (await map.boundingBox())!;
+  for (const [x, y] of [[.25, .42], [.37, .34], [.55, .38], [.68, .52]]) {
+    await map.click({ position: { x: box.width * x, y: box.height * y } });
+  }
+  await page.getByRole('button', { name: 'Finish route' }).click();
+  await page.getByRole('button', { name: 'Apply Draw On' }).click();
+  await expect(page.getByRole('button', { name: 'Keyframe Expedition Route at frame 252' })).toBeVisible();
+  await page.getByRole('button', { name: 'Camera', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Animation', exact: true }).click();
+  await page.getByRole('button', { name: 'Animate zoom in' }).click();
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  const projectFile = await download(page, () => page.getByRole('button', { name: 'Save project', exact: true }).click());
+  const project = JSON.parse(projectFile.bytes.toString()) as Project;
+  expect(project.name).toBe('Polar Fieldwork');
+  expect(project.shots[0].tracks).toHaveLength(2);
+  expect(project.shots[0].tracks.find((track) => track.property === 'reveal')!.keys).toEqual([
+    { frame: 12, value: 0 }, { frame: 252, value: 1 }
+  ]);
+  await seek(page, 100);
+  await page.getByRole('button', { name: 'Safe area guides' }).click();
+  await page.getByRole('button', { name: 'Transparency checkerboard' }).click();
+  const before = await exportStill(page);
+  const still = PNG.sync.read(before.bytes);
+  expect([still.width, still.height]).toEqual([3840, 2160]);
+  const stats = alphaStats(still);
+  expect(stats.clear).toBeGreaterThan(50000);
+  expect(stats.opaque).toBeGreaterThan(100);
+  expect(stats.edge).toBeGreaterThan(1000);
+  expect(stats.amber).toBeGreaterThan(100);
+  expect([...still.data.subarray(0, 4)]).toEqual([0, 0, 0, 0]);
+  const sample = still.data.findIndex((value, index) => index % 4 === 3 && value > 30 && value < 225);
+  expect(sample).toBeGreaterThan(3);
+  const alpha = still.data[sample] / 255;
+  const source = still.data[sample - 3];
+  const onDark = Math.round(source * alpha + 16 * (1 - alpha));
+  const onLight = Math.round(source * alpha + 240 * (1 - alpha));
+  expect(onDark).toBeLessThan(onLight);
+
+  await page.locator('input[type=file][accept*=".boreal"]').setInputFiles({
+    name: projectFile.name, mimeType: 'application/json', buffer: projectFile.bytes
+  });
+  await expect(page.getByRole('status')).toHaveText('Project opened');
+  await loaded(page);
+  await seek(page, 100);
+  const reopened = await exportStill(page);
+  expect(reopened.bytes.equals(before.bytes)).toBe(true);
+
+  await page.getByRole('button', { name: 'Set work area start' }).click();
+  await seek(page, 102);
+  await page.getByRole('button', { name: 'Set work area end' }).click();
+  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Export format' }).selectOption('png-sequence');
+  await page.getByRole('checkbox', { name: 'Work area only' }).check();
+  const sequence = await download(page, () => page.getByRole('dialog').getByRole('button', { name: 'Export', exact: true }).click());
+  const entries = unzipSync(sequence.bytes);
+  expect(Object.keys(entries)).toEqual(['frame_000000.png', 'frame_000001.png', 'frame_000002.png', 'sequence.json']);
+  expect(JSON.parse(new TextDecoder().decode(entries['sequence.json']))).toMatchObject({
+    firstFrame: 100, frameCount: 3, width: 3840, height: 2160, frameRate: { numerator: 24, denominator: 1 }
+  });
+  expect(Buffer.from(entries['frame_000000.png']).equals(before.bytes)).toBe(true);
+  expect(Buffer.from(entries['frame_000002.png']).equals(before.bytes)).toBe(false);
+  expect(errors).toEqual([]);
+});
+
+test('bundled content reopens offline after the production app has been cached', async ({ page, context }) => {
+  await page.goto('/');
+  await loaded(page);
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.reload();
+  await loaded(page);
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await context.setOffline(true);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await loaded(page);
+  await expect(page.getByRole('button', { name: 'Arctic Expedition' })).toBeVisible();
+  await expect(page.getByText('Offline', { exact: true })).toBeVisible();
+});
+
+test('reports a missing dataset before exporting and accepts embedded GeoJSON', async ({ page }) => {
+  await page.goto('/');
+  await loaded(page);
+  await page.locator('input[type=file][accept*=".geojson"]').setInputFiles({
+    name: 'Science station.geojson',
+    mimeType: 'application/geo+json',
+    buffer: Buffer.from(JSON.stringify({
+      type: 'FeatureCollection',
+      features: [{ type: 'Feature', geometry: { type: 'Point', coordinates: [-145, 75] }, properties: { name: 'Station 1' } }]
+    }))
+  });
+  await expect(page.getByRole('button', { name: 'Science station', exact: true })).toBeVisible();
+  const result = await download(page, () => page.getByRole('button', { name: 'Save project', exact: true }).click());
+  const project = JSON.parse(result.bytes.toString()) as Project;
+  const ref = project.shots[0].layers[0].source!;
+  expect(project.assets[JSON.stringify([ref.id, ref.version])].features).toHaveLength(1);
+  project.shots[0].layers[0].source = { id: 'missing/dataset', version: '1' };
+  await page.locator('input[type=file][accept*=".boreal"]').setInputFiles({
+    name: 'missing.boreal', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(project))
+  });
+  await expect(page.locator('.status-ready')).toHaveText('Missing sources');
+  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'Export', exact: true })).toBeDisabled();
+});
+
+test('loads a versioned remote dataset, verifies it and clears its cache', async ({ page }) => {
+  const asset = JSON.stringify({
+    type: 'FeatureCollection',
+    features: [{ type: 'Feature', geometry: { type: 'LineString', coordinates: [[-150, 70], [-148, 71]] }, properties: {} }]
+  });
+  const config = {
+    schemaVersion: 1,
+    entries: [{
+      id: 'sample/route', name: 'Field survey', description: 'Test line', version: '2026', category: 'Research',
+      kind: 'line', coverage: 'Arctic', scale: 'Local', crs: 'EPSG:4326',
+      license: 'Public domain', attribution: 'Survey test', source: 'https://boreal-catalog.example/survey',
+      asset: 'survey.geojson', bytes: Buffer.byteLength(asset), sha256: createHash('sha256').update(asset).digest('hex'),
+      renderers: ['projected'], dependencies: []
+    }]
+  };
+  await page.route('https://boreal-catalog.example/catalog.json', (route) => route.fulfill({
+    json: config, headers: { 'access-control-allow-origin': '*' }
+  }));
+  await page.route('https://boreal-catalog.example/survey.geojson', (route) => route.fulfill({
+    contentType: 'application/geo+json', body: asset, headers: { 'access-control-allow-origin': '*' }
+  }));
+  await page.goto('/');
+  await loaded(page);
+  await page.getByRole('button', { name: 'Sources', exact: true }).click();
+  await page.getByLabel('Custom catalog URL').fill('https://boreal-catalog.example/catalog.json');
+  await page.getByRole('button', { name: 'Load catalog' }).click();
+  await page.getByRole('button', { name: 'Add Field survey' }).click();
+  await expect(page.getByRole('button', { name: 'Field survey', exact: true })).toBeVisible();
+  await loaded(page);
+  await page.getByRole('button', { name: 'Sources', exact: true }).click();
+  const row = page.locator('.source-item').filter({ hasText: 'Field survey' });
+  await expect(row).toContainText('Available offline');
+  await page.getByRole('button', { name: 'Clear remote cache' }).click();
+  await expect(row).toContainText('Download');
+});

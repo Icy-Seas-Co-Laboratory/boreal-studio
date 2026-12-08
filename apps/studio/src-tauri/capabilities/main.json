@@ -1,0 +1,6 @@
+{
+  "identifier": "main",
+  "description": "File and folder picker access for the local editor",
+  "windows": ["main"],
+  "permissions": ["dialog:allow-open", "dialog:allow-save", "dialog:allow-message"]
+}
