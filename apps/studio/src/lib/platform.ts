@@ -1,4 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { open, save, confirm } from '@tauri-apps/plugin-dialog';
 import { fileStem, parseProject, serializeProject } from '../../../../packages/project';
 import type { Project } from '../../../../packages/scene';
@@ -6,6 +7,15 @@ import type { Project } from '../../../../packages/scene';
 export const desktop = () => isTauri();
 export const encoderStatus = () => desktop() ? invoke<{ available: boolean }>('encoder_status') : Promise.resolve({ available: false });
 export const approveDiscard = (message: string) => desktop() ? confirm(message, { kind: 'warning' }) : Promise.resolve(window.confirm(message));
+export function onNativeDrop(onDrop: (path: string) => void) {
+  return getCurrentWebview().onDragDropEvent(({ payload }) => {
+    if (payload.type === 'drop' && payload.paths[0]) onDrop(payload.paths[0]);
+  });
+}
+export async function readNativeGeography(path: string) {
+  const text = await invoke<string>('read_geography', { path });
+  return new File([text], path.split(/[/\\]/).at(-1) ?? 'Geography');
+}
 export async function openNativeProject(path?: string) {
   const input = path ?? await open({ multiple: false, filters: [{ name: 'Boreal Studio project', extensions: ['boreal'] }] });
   if (!input || Array.isArray(input)) return;

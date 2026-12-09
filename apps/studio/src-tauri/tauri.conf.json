@@ -10,7 +10,7 @@
     "frontendDist": "../build"
   },
   "app": {
-    "windows": [{ "label": "main", "title": "Boreal Studio", "width": 1440, "height": 900, "minWidth": 920, "minHeight": 640, "dragDropEnabled": false }],
+    "windows": [{ "label": "main", "title": "Boreal Studio", "width": 1440, "height": 900, "minWidth": 920, "minHeight": 640 }],
     "security": {
       "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' ipc: http://ipc.localhost https: http://127.0.0.1:* http://localhost:*"
     }

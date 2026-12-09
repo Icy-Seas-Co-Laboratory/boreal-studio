@@ -1,6 +1,6 @@
 {
   "identifier": "main",
-  "description": "File and folder picker access for the local editor",
+  "description": "File dialog and drop events for the local editor",
   "windows": ["main"],
-  "permissions": ["dialog:allow-open", "dialog:allow-save", "dialog:allow-message"]
+  "permissions": ["dialog:allow-open", "dialog:allow-save", "dialog:allow-message", "core:event:allow-listen", "core:event:allow-unlisten"]
 }

@@ -25,7 +25,7 @@
   import Timeline from '../lib/Timeline.svelte';
   import Inspector from '../lib/Inspector.svelte';
   import { exportShot, type Format } from '../lib/export';
-  import { approveDiscard, desktop, encoderStatus, openNativeProject, saveProject } from '../lib/platform';
+  import { approveDiscard, desktop, encoderStatus, onNativeDrop, openNativeProject, readNativeGeography, saveProject } from '../lib/platform';
 
   const recoveryKey = 'boreal-recovery-v1';
   const layoutKey = 'boreal-layout-v1';
@@ -38,9 +38,11 @@
   let undo = $state.raw<Project[]>([]);
   let redo = $state.raw<Project[]>([]);
   let savedPath = $state<string>();
+  let saving = $state(false);
+  let projectSession = 0;
   let saved = $state.raw<Project>(initial);
   let recent = $state<string[]>([]);
-  let pendingRecovery = $state<Project>();
+  let pendingRecovery = $state.raw<{ project: Project; path?: string }>();
   let autosaveError = $state(false);
   const dirty = $derived(saved !== project);
   const shot = $derived(project.shots.find((item) => item.id === project.activeShot)!);
@@ -198,6 +200,7 @@
     try { localStorage.setItem('boreal-recent', JSON.stringify(recent)); } catch { /* browser storage is optional */ }
   }
   function replace(next: Project, path?: string, recovered = false) {
+    projectSession++;
     stop(); menu = null; routeDraft = []; tool = 'pan'; frame = 0;
     undo = []; redo = []; selectedKeys = []; selection = ['shot']; loadedSignature = ''; project = next; savedPath = path;
     saved = recovered ? structuredClone(next) : next;
@@ -208,19 +211,30 @@
   function clearRecovery() {
     try { localStorage.removeItem(recoveryKey); } catch { /* browser storage is optional */ }
   }
+  async function restoreRecovery() {
+    const recovery = pendingRecovery;
+    if (!recovery || !await mayReplace()) return;
+    replace(recovery.project, recovery.path, true);
+    pendingRecovery = undefined;
+    status('Recovery restored');
+  }
   async function mayReplace() { return !dirty || approveDiscard('Discard edits to the current project?'); }
   async function saveCurrent(as = false) {
     menu = null;
+    if (saving) return;
+    saving = true;
     const snapshot = project;
+    const session = projectSession;
     try {
       const result = await saveProject(snapshot, as ? undefined : savedPath);
-      if (result && snapshot.id === project.id) {
+      if (result && session === projectSession) {
         saved = snapshot; savedPath = result.path; pendingRecovery = undefined;
         if (result.path) remember(result.path);
         if (project === snapshot) clearRecovery();
         status('Project saved');
       }
     } catch (reason) { fail(reason); }
+    finally { saving = false; }
   }
   async function openCurrent(path?: string) {
     menu = null;
@@ -820,11 +834,19 @@
       menuAnchor?.trigger.focus();
       return;
     }
-    if (modal || /INPUT|SELECT|TEXTAREA/.test(input.tagName) || input.isContentEditable) return;
+    const fieldFocused = /INPUT|SELECT|TEXTAREA/.test(input.tagName) || input.isContentEditable;
     const mod = event.metaKey || event.ctrlKey;
     const key = event.key.toLowerCase();
-    if (mod && key === 's') { event.preventDefault(); void saveCurrent(event.shiftKey); }
-    else if (mod && key === 'o') { event.preventDefault(); void openCurrent(); }
+    if (mod && key === 's') {
+      event.preventDefault();
+      if (!modal) {
+        if (fieldFocused) input.blur();
+        void saveCurrent(event.shiftKey);
+      }
+      return;
+    }
+    if (modal || fieldFocused) return;
+    if (mod && key === 'o') { event.preventDefault(); void openCurrent(); }
     else if (mod && key === 'z') { event.preventDefault(); history(!event.shiftKey); }
     else if (mod && key === 'y') { event.preventDefault(); history(false); }
     else if (mod && key === 'c' && selectedKeys.length) { event.preventDefault(); copyKeys(); }
@@ -842,18 +864,41 @@
   }
   function drop(event: DragEvent) {
     event.preventDefault();
+    if (local) return;
     const file = event.dataTransfer?.files[0];
     if (file?.name.toLowerCase().endsWith('.boreal')) void fileOpen(file);
     else void importFile(file);
+  }
+  async function nativeDrop(path: string) {
+    if (modal) return;
+    if (path.toLowerCase().endsWith('.boreal')) {
+      await openCurrent(path);
+      return;
+    }
+    try { await importFile(await readNativeGeography(path)); }
+    catch (reason) { fail(reason); }
   }
   function network() { online = navigator.onLine; }
 
   onMount(() => {
     local = desktop(); network();
-    if (local) void encoderStatus().then((result) => encoder = result.available).catch(() => encoder = false);
+    let disposed = false;
+    let unlistenDrop: (() => void) | undefined;
+    if (local) {
+      void encoderStatus().then((result) => encoder = result.available).catch(() => encoder = false);
+      void onNativeDrop((path) => { if (!disposed) void nativeDrop(path); }).then((unlisten) => {
+        if (disposed) unlisten();
+        else unlistenDrop = unlisten;
+      }).catch(fail);
+    }
     try {
       const recovery = localStorage.getItem(recoveryKey);
-      if (recovery) pendingRecovery = parseProject(recovery);
+      if (recovery) {
+        const stored = JSON.parse(recovery);
+        pendingRecovery = typeof stored?.snapshot === 'string'
+          ? { project: parseProject(stored.snapshot), path: typeof stored.path === 'string' ? stored.path : undefined }
+          : { project: parseProject(recovery) };
+      }
       recent = JSON.parse(localStorage.getItem('boreal-recent') ?? '[]');
       customPresets = JSON.parse(localStorage.getItem('boreal-presets') ?? '[]');
       catalogURL = localStorage.getItem('boreal-catalog') ?? '';
@@ -872,7 +917,7 @@
       }
     };
     void document.fonts.load('500 16px "Inter Variable"').then(fonts);
-    return () => { stop(); clearTimeout(wheelTimeout); catalogController?.abort(); downloadController?.abort(); exportController?.abort(); };
+    return () => { disposed = true; unlistenDrop?.(); stop(); clearTimeout(wheelTimeout); catalogController?.abort(); downloadController?.abort(); exportController?.abort(); };
   });
   $effect(() => {
     const layout = { leftWidth, rightWidth, timelineHeight, showSidebars };
@@ -883,9 +928,10 @@
   });
   $effect(() => {
     const revision = project;
+    const path = savedPath;
     if (!dirty) return;
     const timer = setTimeout(() => {
-      try { localStorage.setItem(recoveryKey, serializeProject(revision)); autosaveError = false; }
+      try { localStorage.setItem(recoveryKey, JSON.stringify({ snapshot: serializeProject(revision), path })); autosaveError = false; }
       catch { autosaveError = true; }
     }, 650);
     return () => clearTimeout(timer);
@@ -968,8 +1014,8 @@
         <div class="menu top-menu" role="group" aria-label="Project actions">
           <button onclick={openNew}><FilePlus2 size={15} /> New project</button>
           <button onclick={() => openCurrent()}><FolderOpen size={15} /> Open project…</button>
-          <button onclick={() => saveCurrent()}><Save size={15} /> Save project</button>
-          {#if local}<button onclick={() => saveCurrent(true)}><Save size={15} /> Save as…</button>{/if}
+          <button disabled={saving} onclick={() => saveCurrent()}><Save size={15} /> Save project</button>
+          {#if local}<button disabled={saving} onclick={() => saveCurrent(true)}><Save size={15} /> Save as…</button>{/if}
           <label class="rename-project"><span>Project name</span><input value={project.name} maxlength="160" onchange={(e) => {
             const name = e.currentTarget.value.trim();
             if (name) commit((draft) => draft.name = name);
@@ -988,7 +1034,7 @@
           <button onclick={saveArcticExample}><ArrowDownToLine size={15} /> Save Arctic Expedition copy…</button>
           {#if pendingRecovery}
             <div class="menu-divider"></div>
-            <button onclick={async () => { if (pendingRecovery && await mayReplace()) { replace($state.snapshot(pendingRecovery), undefined, true); pendingRecovery = undefined; status('Recovery restored'); } }}><Undo2 size={15} /> Restore autosave</button>
+            <button onclick={restoreRecovery}><Undo2 size={15} /> Restore autosave</button>
           {/if}
         </div>
       {/if}
@@ -1003,7 +1049,7 @@
     <div class="file-icons">
       <button class="icon" title="New project" aria-label="New project" onclick={openNew}><FilePlus2 size={16} /></button>
       <button class="icon" title="Open project" aria-label="Open project" onclick={() => openCurrent()}><FolderOpen size={16} /></button>
-      <button class="icon" title="Save project" aria-label="Save project" onclick={() => saveCurrent()}><Save size={16} /></button>
+      <button class="icon" title="Save project" aria-label="Save project" disabled={saving} onclick={() => saveCurrent()}><Save size={16} /></button>
     </div>
     <div class="header-divider mid-divider"></div>
     <div class="history-buttons">
@@ -1223,7 +1269,7 @@
     <span class="status-divider"></span>
     <span class="status-connection">{online ? 'Local geography' : 'Offline'}</span>
     {#if autosaveError}<span class="status-error">Autosave storage unavailable</span>{/if}
-    {#if pendingRecovery}<button class="recovery-button" onclick={async () => { if (pendingRecovery && await mayReplace()) { replace($state.snapshot(pendingRecovery), undefined, true); pendingRecovery = undefined; status('Recovery restored'); } }}>Restore autosave</button>{/if}
+    {#if pendingRecovery}<button class="recovery-button" onclick={restoreRecovery}>Restore autosave</button>{/if}
     <span class="status-message" class:status-error={error || missing.length} role="status">{error || (missing.length ? 'Missing: ' + missing.join(', ') : message)}</span>
     <span class="status-spacer"></span>
     <span class="status-projection">{shot.projection}</span><span class="status-divider"></span>

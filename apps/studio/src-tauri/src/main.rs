@@ -12,6 +12,7 @@ use tauri::{ipc::Request, Manager};
 use tempfile::NamedTempFile;
 
 const PROJECT_LIMIT: u64 = 50 * 1024 * 1024;
+const IMPORT_LIMIT: u64 = 20 * 1024 * 1024;
 
 fn write_error(error: impl std::fmt::Display) -> String {
     error.to_string()
@@ -35,21 +36,46 @@ fn check_destination(path: &Path, extension: &str) -> Result<(), String> {
 async fn read_project(path: PathBuf) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         check_destination(&path, "boreal")?;
-        if !fs::metadata(&path).map_err(write_error)?.is_file() {
-            return Err("Choose a regular project file.".into());
-        }
-        let file = File::open(path).map_err(write_error)?;
-        let mut text = String::new();
-        file.take(PROJECT_LIMIT + 1)
-            .read_to_string(&mut text)
-            .map_err(write_error)?;
-        if text.len() as u64 > PROJECT_LIMIT {
-            return Err("Project exceeds the 50 MiB size limit.".into());
-        }
-        Ok(text)
+        read_text_file(path, PROJECT_LIMIT, "Project")
     })
     .await
     .map_err(write_error)?
+}
+
+#[tauri::command]
+async fn read_geography(path: PathBuf) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let extension = ["geojson", "json", "csv"]
+            .into_iter()
+            .find(|extension| {
+                path.extension()
+                    .is_some_and(|actual| actual.eq_ignore_ascii_case(extension))
+            })
+            .ok_or("Choose a GeoJSON or CSV file.")?;
+        check_destination(&path, extension)?;
+        read_text_file(path, IMPORT_LIMIT, "Geographic asset")
+    })
+    .await
+    .map_err(write_error)?
+}
+
+fn read_text_file(path: PathBuf, limit: u64, description: &str) -> Result<String, String> {
+    if !fs::metadata(&path).map_err(write_error)?.is_file() {
+        return Err("Choose a regular file.".into());
+    }
+    let mut bytes = Vec::new();
+    File::open(path)
+        .map_err(write_error)?
+        .take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(write_error)?;
+    if bytes.len() as u64 > limit {
+        return Err(format!(
+            "{description} exceeds the {} MiB size limit.",
+            limit / 1048576
+        ));
+    }
+    String::from_utf8(bytes).map_err(|_| format!("{description} must be UTF-8."))
 }
 
 #[tauri::command]
@@ -94,6 +120,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             read_project,
+            read_geography,
             write_project,
             write_png,
             export::encoder_status,

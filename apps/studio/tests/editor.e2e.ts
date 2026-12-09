@@ -253,3 +253,84 @@ test('anchors and dismisses layer menus and edits waypoints without resetting an
   expect(route(edited).style).toEqual(route(original).style);
   expect(edited.tracks).toEqual(original.tracks);
 });
+
+test('native saves reuse the path after editing, dropping a project, and restoring it', async ({ page }) => {
+  const source = JSON.parse(await readFile(
+    new URL('../../../assets/examples/Arctic Expedition.boreal', import.meta.url), 'utf8'
+  )) as Project;
+  const firstPath = '/demo/First project.boreal';
+  const droppedPath = '/demo/Dropped project.boreal';
+  let pickers = 0;
+  const writes: { path: string; project: Project }[] = [];
+
+  await page.exposeFunction('borealTestNative', (command: string, args: {
+    path?: string; bytes?: number[]; header?: string;
+  }) => {
+    if (command === 'encoder_status') return { available: false };
+    if (command === 'plugin:dialog|save') { pickers++; return firstPath; }
+    if (command === 'read_project') {
+      expect(args.path).toBe(droppedPath);
+      return JSON.stringify({ ...source, name: 'Dropped project' });
+    }
+    if (command === 'write_project') {
+      writes.push({
+        path: JSON.parse(args.header!),
+        project: JSON.parse(new TextDecoder().decode(new Uint8Array(args.bytes!)))
+      });
+      return;
+    }
+    throw new Error('Unexpected native command ' + command);
+  });
+
+  await page.addInitScript(() => {
+    const callbacks: ((event: { event: string; id: number; payload: unknown }) => void)[] = [];
+    let dropListener: number | undefined;
+    Object.assign(window, {
+      isTauri: true,
+      __TAURI_INTERNALS__: {
+        metadata: { currentWebview: { label: 'main' }, currentWindow: { label: 'main' } },
+        transformCallback(callback: typeof callbacks[number]) { return callbacks.push(callback) - 1; },
+        async invoke(command: string, args: { handler?: number; event?: string } | Uint8Array, options?: { headers?: Record<string, string> }) {
+          if (command === 'plugin:event|listen' && !(args instanceof Uint8Array)) {
+            if (args.event === 'tauri://drag-drop') dropListener = args.handler;
+            return args.handler;
+          }
+          return Reflect.get(window, 'borealTestNative')(command, args instanceof Uint8Array
+            ? { bytes: Array.from(args), header: options?.headers?.['project-path'] } : args);
+        }
+      }
+    });
+    window.addEventListener('boreal-test-drop', (event) => {
+      if (dropListener === undefined) throw new Error('Native drop listener was not registered');
+      callbacks[dropListener]({
+        event: 'tauri://drag-drop', id: dropListener,
+        payload: { paths: [(event as CustomEvent).detail], position: { x: 0, y: 0 } }
+      });
+    });
+  });
+
+  await page.goto('/');
+  await loaded(page);
+  await page.getByRole('button', { name: 'Save project', exact: true }).click();
+  await expect.poll(() => writes.length).toBe(1);
+  await page.getByRole('textbox', { name: 'Layer name' }).fill('Edited expedition route');
+  await page.keyboard.press('Control+s');
+  await expect.poll(() => writes.length).toBe(2);
+  expect(writes[1].path).toBe(firstPath);
+  expect(writes[1].project.shots[0].layers[0].name).toBe('Edited expedition route');
+
+  await page.evaluate((detail) => window.dispatchEvent(new CustomEvent('boreal-test-drop', { detail })), droppedPath);
+  await expect(page.getByRole('button', { name: 'Dropped project', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Expedition Route', exact: true }).first().click();
+  await page.getByRole('textbox', { name: 'Layer name' }).fill('Recovered route edits');
+  await page.getByRole('textbox', { name: 'Layer name' }).blur();
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('boreal-recovery-v1') ?? '{}').path)).toBe(droppedPath);
+  await page.reload();
+  await page.getByRole('button', { name: 'Restore autosave' }).click();
+  await expect(page.getByRole('button', { name: 'Recovered route edits', exact: true }).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Save project', exact: true }).click();
+  await expect.poll(() => writes.length).toBe(3);
+  expect(writes[2].path).toBe(droppedPath);
+  expect(writes[2].project.shots[0].layers[0].name).toBe('Recovered route edits');
+  expect(pickers).toBe(1);
+});
