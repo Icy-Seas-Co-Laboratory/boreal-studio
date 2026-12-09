@@ -162,9 +162,19 @@ jobs:
           bundle="apps/studio/src-tauri/target/$BOREAL_RUST_TARGET/release/bundle"
           app="$bundle/macos/Boreal Studio.app"
           codesign --verify --deep --strict "$app"
-          codesign -dv "$app" 2>&1 | grep -q '^Authority=Developer ID Application:'
+          app_signature="$(codesign --display --verbose=4 "$app" 2>&1)"
+          grep -q '^Authority=Developer ID Application:' <<< "$app_signature"
           xcrun stapler validate "$app"
           spctl --assess --type execute --verbose "$app"
+
+          images=("$bundle"/dmg/*.dmg)
+          test "${#images[@]}" -eq 1 && test -f "${images[0]}"
+          dmg="${images[0]}"
+          codesign --verify --strict "$dmg"
+          xcrun notarytool submit "$dmg" --key "$APPLE_API_KEY_PATH" \
+            --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER" --wait
+          xcrun stapler staple "$dmg"
+          xcrun stapler validate "$dmg"
       - uses: actions/upload-artifact@v6
         with:
           name: boreal-studio-macos-${{ matrix.arch }}-signed
