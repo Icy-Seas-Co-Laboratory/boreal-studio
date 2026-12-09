@@ -459,7 +459,7 @@ fn finalize(mut job: RenderJob, probe: &Path, cancelled: &AtomicBool) -> Result<
     if cancelled.load(Ordering::Acquire) {
         return Err("Render cancelled.".into());
     }
-    publish(source, &settings.destination).map_err(|error| {
+    publish(source, &settings.destination, cancelled).map_err(|error| {
         if error.kind() == io::ErrorKind::AlreadyExists {
             "The destination already exists. Choose a new name.".into()
         } else {
@@ -469,13 +469,86 @@ fn finalize(mut job: RenderJob, probe: &Path, cancelled: &AtomicBool) -> Result<
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn publish(source: &Path, destination: &Path) -> io::Result<()> {
+fn publish(source: &Path, destination: &Path, cancelled: &AtomicBool) -> io::Result<()> {
     use rustix::fs::{renameat_with, RenameFlags, CWD};
-    renameat_with(CWD, source, CWD, destination, RenameFlags::NOREPLACE).map_err(Into::into)
+    match renameat_with(CWD, source, CWD, destination, RenameFlags::NOREPLACE) {
+        Ok(()) => Ok(()),
+        Err(error)
+            if error == rustix::io::Errno::NOTSUP
+                || error == rustix::io::Errno::OPNOTSUPP
+                || (cfg!(target_os = "linux") && error == rustix::io::Errno::INVAL) =>
+        {
+            publish_without_exclusive_rename(source, destination, cancelled)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+// Some volumes, including macOS exFAT, only offer an overwriting rename.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn publish_without_exclusive_rename(
+    source: &Path,
+    destination: &Path,
+    cancelled: &AtomicBool,
+) -> io::Result<()> {
+    if !source.is_dir() {
+        return copy_new_file(source, destination, cancelled);
+    }
+    fs::create_dir(destination)?;
+    let mut published = Vec::new();
+    let result = (|| {
+        for entry in fs::read_dir(source)? {
+            let entry = entry?;
+            let output = destination.join(entry.file_name());
+            copy_new_file(&entry.path(), &output, cancelled)?;
+            published.push(output);
+            // Keep temporary disk usage bounded by the size of one frame.
+            fs::remove_file(entry.path())?;
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        for path in published {
+            let _ = fs::remove_file(path);
+        }
+        let _ = fs::remove_dir(destination);
+    }
+    result
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn copy_new_file(source: &Path, destination: &Path, cancelled: &AtomicBool) -> io::Result<()> {
+    let mut source = File::open(source)?;
+    let mut output = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(destination)?;
+    let result = (|| {
+        let mut buffer = vec![0_u8; 1024 * 1024];
+        loop {
+            if cancelled.load(Ordering::Acquire) {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "Render cancelled.",
+                ));
+            }
+            let read = source.read(&mut buffer)?;
+            if read == 0 {
+                break;
+            }
+            output.write_all(&buffer[..read])?;
+        }
+        output.sync_all()
+    })();
+    drop(output);
+    if result.is_err() {
+        let _ = fs::remove_file(destination);
+    }
+    result
 }
 
 #[cfg(windows)]
-fn publish(source: &Path, destination: &Path) -> io::Result<()> {
+fn publish(source: &Path, destination: &Path, _cancelled: &AtomicBool) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::MoveFileW;
     let wide = |path: &Path| -> io::Result<Vec<u16>> {
@@ -629,7 +702,7 @@ mod tests {
         let target = location.path().join("finished.mov");
         fs::write(&source, b"new output").unwrap();
         fs::write(&target, b"existing output").unwrap();
-        assert!(publish(&source, &target).is_err());
+        assert!(publish(&source, &target, &AtomicBool::new(false)).is_err());
         assert_eq!(fs::read(&target).unwrap(), b"existing output");
         assert_eq!(fs::read(&source).unwrap(), b"new output");
 
@@ -638,6 +711,24 @@ mod tests {
         let destination = job.settings.destination.clone();
         assert!(finalize(job, Path::new("ffprobe"), &AtomicBool::new(false)).is_err());
         assert_eq!(fs::read_dir(destination).unwrap().count(), 0);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn fallback_copies_without_clobbering_and_removes_cancelled_output() {
+        let location = tempfile::tempdir().unwrap();
+        let source = location.path().join("source.mov");
+        let output = location.path().join("output.mov");
+        fs::write(&source, b"encoded video").unwrap();
+        assert!(
+            publish_without_exclusive_rename(&source, &output, &AtomicBool::new(true)).is_err()
+        );
+        assert!(!output.exists());
+        publish_without_exclusive_rename(&source, &output, &AtomicBool::new(false)).unwrap();
+        assert_eq!(fs::read(&output).unwrap(), b"encoded video");
+        assert!(
+            publish_without_exclusive_rename(&source, &output, &AtomicBool::new(false)).is_err()
+        );
     }
 
     #[test]
