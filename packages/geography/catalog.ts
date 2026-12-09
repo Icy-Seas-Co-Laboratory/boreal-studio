@@ -1,11 +1,11 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import { z } from 'zod';
-import { geoJSON, type FeatureCollection, type Project } from '../scene';
+import { geographicAsset, type GeographicAsset, type Project } from '../scene';
 
 const entrySchema = z.object({
   id: z.string().min(1), name: z.string().min(1), version: z.string().min(1), category: z.string(),
-  kind: z.enum(['line', 'fill', 'label']), coverage: z.string(), scale: z.string(), description: z.string(),
+  kind: z.enum(['line', 'fill', 'label']), temporal: z.boolean().optional(), coverage: z.string(), scale: z.string(), description: z.string(),
   crs: z.literal('EPSG:4326'), license: z.string(), attribution: z.string(), source: z.url(),
   asset: z.string(), bytes: z.number().int().positive().max(20_000_000), sha256: z.string().regex(/^[a-f0-9]{64}$/),
   renderers: z.array(z.literal('projected')), dependencies: z.array(z.string()).length(0)
@@ -37,7 +37,7 @@ export async function loadCatalog(url: string, signal?: AbortSignal): Promise<Ca
   });
 }
 
-const memory = new Map<string, Promise<FeatureCollection>>();
+const memory = new Map<string, Promise<GeographicAsset>>();
 const dataCache = 'boreal-geography-v1';
 type DownloadOptions = { signal: AbortSignal; progress: (bytes: number) => void };
 const memoryKey = (entry: CatalogEntry) => entry.url + '#' + entry.sha256;
@@ -61,7 +61,7 @@ export async function clearDatasetCache(entries: CatalogEntry[]) {
     await cache?.delete(cacheKey(entry));
   }));
 }
-export function dataset(entry: CatalogEntry, options?: DownloadOptions): Promise<FeatureCollection> {
+export function dataset(entry: CatalogEntry, options?: DownloadOptions): Promise<GeographicAsset> {
   const key = memoryKey(entry);
   const previous = memory.get(key);
   if (previous) return previous.then((data) => {
@@ -100,7 +100,13 @@ async function readDataset(entry: CatalogEntry, options?: DownloadOptions) {
     if (received !== bytes.length || bytesToHex(sha256(bytes)) !== entry.sha256) {
       throw new Error('Checksum mismatch for ' + entry.name);
     }
-    const parsed = geoJSON.parse(JSON.parse(new TextDecoder().decode(bytes)));
+    const parsed = geographicAsset.parse(JSON.parse(new TextDecoder().decode(bytes)));
+    if (parsed.type === 'GeographicSeries' && parsed.kind !== entry.kind) {
+      throw new Error(entry.name + ' has a series kind that disagrees with the catalog.');
+    }
+    if (entry.temporal && parsed.type !== 'GeographicSeries') {
+      throw new Error(entry.name + ' is missing its observation series.');
+    }
     if (!cached) await cache?.put(key, new Response(bytes)).catch(() => undefined);
     return parsed;
   } catch (error) {
@@ -114,7 +120,7 @@ async function readDataset(entry: CatalogEntry, options?: DownloadOptions) {
 export async function resolveSources(project: Project, entries: CatalogEntry[], shotId = project.activeShot) {
   const shot = project.shots.find((item) => item.id === shotId);
   const catalog = new Map(entries.map((entry) => [sourceKey(entry), entry]));
-  const sources = new Map<string, FeatureCollection>();
+  const sources = new Map<string, GeographicAsset>();
   const missing = new Set<string>();
   await Promise.all(shot?.layers.map(async (layer) => {
     if (!layer.source) return;

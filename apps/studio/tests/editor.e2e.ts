@@ -154,7 +154,9 @@ test('reports a missing dataset before exporting and accepts embedded GeoJSON', 
   const result = await download(page, () => page.getByRole('button', { name: 'Save project', exact: true }).click());
   const project = JSON.parse(result.bytes.toString()) as Project;
   const ref = project.shots[0].layers[0].source!;
-  expect(project.assets[JSON.stringify([ref.id, ref.version])].features).toHaveLength(1);
+  expect(project.assets[JSON.stringify([ref.id, ref.version])]).toMatchObject({
+    type: 'FeatureCollection', features: [expect.anything()]
+  });
   project.shots[0].layers[0].source = { id: 'missing/dataset', version: '1' };
   await page.locator('input[type=file][accept*=".boreal"]').setInputFiles({
     name: 'missing.boreal', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(project))
@@ -333,4 +335,49 @@ test('native saves reuse the path after editing, dropping a project, and restori
   expect(writes[2].path).toBe(droppedPath);
   expect(writes[2].project.shots[0].layers[0].name).toBe('Recovered route edits');
   expect(pickers).toBe(1);
+});
+
+
+test('scrubs and exports the bundled Arctic sea ice observations offline', async ({ page, context }) => {
+  const errors: Error[] = [];
+  page.on('pageerror', (error) => errors.push(error));
+  await page.goto('/');
+  await loaded(page);
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.reload();
+  await loaded(page);
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await context.setOffline(true);
+
+  await page.getByRole('button', { name: 'Arctic Expedition', exact: true }).click();
+  await page.getByRole('button', { name: 'Arctic Sea Ice 2024', exact: true }).click();
+  await loaded(page);
+  await expect(page.getByText('January 2024', { exact: true })).toBeVisible();
+  const winter = PNG.sync.read((await exportStill(page)).bytes);
+  await seek(page, 192, 287);
+  await expect(page.getByText('September 2024', { exact: true })).toBeVisible();
+  const summer = PNG.sync.read((await exportStill(page)).bytes);
+  expect([summer.width, summer.height]).toEqual([3840, 2160]);
+  const countIce = (image: PNG) => {
+    let count = 0;
+    for (let offset = 0; offset < image.data.length; offset += 4) {
+      const red = image.data[offset], green = image.data[offset + 1], blue = image.data[offset + 2];
+      if (red > 135 && red < 175 && green > 180 && blue > green) count++;
+    }
+    return count;
+  };
+  expect(countIce(winter)).toBeGreaterThan(countIce(summer) * 1.4);
+  expect(countIce(summer)).toBeGreaterThan(100000);
+
+  const withoutLabel = page.getByRole('checkbox', { name: 'Label in render' });
+  await withoutLabel.uncheck();
+  const clean = PNG.sync.read((await exportStill(page)).bytes);
+  const caption = (image: PNG) => {
+    const start = (1900 * image.width + 83) * 4;
+    return image.data.subarray(start, start + 8 * 4);
+  };
+  expect(caption(summer).equals(caption(clean))).toBe(false);
+  const mapBytes = Math.floor(summer.height * .85) * summer.width * 4;
+  expect(summer.data.subarray(0, mapBytes).equals(clean.data.subarray(0, mapBytes))).toBe(true);
+  expect(errors).toEqual([]);
 });

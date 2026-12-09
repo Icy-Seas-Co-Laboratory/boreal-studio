@@ -2,11 +2,12 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { evaluate, frameTime, interpolateColor, keyframe, sample } from '../../../packages/animation';
 import { forward, inverse, splitAntimeridian, viewport } from '../../../packages/geography/projections';
+import { observationAt } from '../../../packages/geography/observations';
 import { routeGeometry } from '../../../packages/geography/routes';
 import { parseProject, serializeProject } from '../../../packages/project';
 import { capabilities } from '../../../packages/renderer';
 import { alaskaLocator, drawOn, freshShot, projectFrom } from '../../../packages/scene/examples';
-import { makeLayer, orderedLayers, type Track } from '../../../packages/scene';
+import { geographicSeries, makeLayer, orderedLayers, type Track } from '../../../packages/scene';
 
 describe('authoritative geographic transforms', () => {
   it('places the Arctic pole at the origin and matches PROJ on the standard parallel', () => {
@@ -119,5 +120,52 @@ describe('portable projects and renderer capabilities', () => {
     const land = makeLayer('Land', 'fill');
     expect(orderedLayers([child, land, group]).map((layer) => layer.name)).toEqual(['Land', 'Group', 'Child']);
     expect(capabilities).toMatchObject({ alpha: true, vector: true, terrain: false, raster: false, pitch: false });
+  });
+});
+
+
+describe('geographic observations', () => {
+  const january = {
+    start: '2024-01-01', end: '2024-02-01', label: 'January 2024',
+    data: { type: 'FeatureCollection' as const, features: [] }
+  };
+  const march = { ...january, start: '2024-03-01', end: '2024-04-01', label: 'March 2024' };
+  const parse = (...observations: typeof january[]) => geographicSeries.parse({ type: 'GeographicSeries', kind: 'fill', observations });
+
+  it('selects the UTC interval without substituting an observation in a gap', () => {
+    const series = parse(january, march);
+    expect(observationAt(series, Date.UTC(2024, 0, 1))).toEqual(january);
+    expect(observationAt(series, Date.UTC(2024, 1, 1))).toBeUndefined();
+    expect(observationAt(series, Date.UTC(2024, 2, 20))).toEqual(march);
+    expect(observationAt(series, Date.UTC(2024, 3, 1))).toBeUndefined();
+    expect(observationAt(series)).toBeUndefined();
+  });
+
+  it('rejects overlapping and unsorted observations', () => {
+    expect(() => parse(january, { ...march, start: '2024-01-31' })).toThrow(/non-overlapping/);
+    expect(() => parse(march, january)).toThrow(/sorted/);
+    expect(() => parse({ ...january, start: '2024-02-30' })).toThrow();
+  });
+
+  it('round-trips imported time series in an ordinary project', () => {
+    const project = projectFrom(freshShot(), 'Monthly survey');
+    project.assets['["import/ice","1"]'] = parse(january, march);
+    expect(parseProject(serializeProject(project))).toEqual(project);
+  });
+
+  it('maps each second of the showcase to its corresponding monthly observation', () => {
+    const series = geographicSeries.parse(JSON.parse(readFileSync(
+      new URL('../static/geography/arctic-sea-ice-2024.json', import.meta.url), 'utf8'
+    )));
+    const project = parseProject(readFileSync(
+      new URL('../../../assets/examples/Arctic Sea Ice 2024.boreal', import.meta.url), 'utf8'
+    ));
+    const shot = project.shots[0];
+    expect(series.observations).toHaveLength(12);
+    for (const [month, snapshot] of series.observations.entries()) {
+      expect(observationAt(series, evaluate(shot, month * 24).geographicTime)).toBe(snapshot);
+      expect(observationAt(series, evaluate(shot, month * 24 + 23).geographicTime)).toBe(snapshot);
+      expect(snapshot.data.features.length).toBeGreaterThan(0);
+    }
   });
 });

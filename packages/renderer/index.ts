@@ -1,11 +1,12 @@
 import { intersection, type Polygon } from 'polygon-clipping';
 import { evaluate } from '../animation';
 import { sourceKey } from '../geography/catalog';
+import { observationAt, observationLabel } from '../geography/observations';
 import { forward, seams, splitAntimeridian, unwrapPath, viewport } from '../geography/projections';
 import { routeGeometry } from '../geography/routes';
-import { orderedLayers, type Coordinate, type FeatureCollection, type Geometry, type Layer, type Projection, type Shot } from '../scene';
+import { orderedLayers, type Coordinate, type FeatureCollection, type GeographicAsset, type Geometry, type Layer, type Projection, type Shot } from '../scene';
 
-export const capabilities = { vector: true, alpha: true, geographicAnnotations: true, raster: false, terrain: false, pitch: false } as const;
+export const capabilities = { vector: true, alpha: true, geographicAnnotations: true, temporalVector: true, raster: false, terrain: false, pitch: false } as const;
 type Context = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 export type RenderOptions = { pass?: string; draft?: { route: Coordinate[] }; contextLabels?: boolean };
 export interface SceneRenderer {
@@ -77,8 +78,9 @@ function drawable(geometry: Geometry, code: Projection, path: Path2D) {
   }
 }
 
-export function projectedRenderer(sources: Map<string, FeatureCollection>): SceneRenderer {
+export function projectedRenderer(sources: Map<string, GeographicAsset>): SceneRenderer {
   const paths = new Map<string, Path2D>();
+  const vectorPaths = new WeakMap<FeatureCollection, Map<Projection, Path2D>>();
   const routes = new WeakMap<Coordinate[], ReturnType<typeof routeGeometry>>();
   function getRoute(points: Coordinate[]) {
     let route = routes.get(points);
@@ -89,13 +91,26 @@ export function projectedRenderer(sources: Map<string, FeatureCollection>): Scen
     return route;
   }
   function getPath(code: Projection, layer: Layer, data?: FeatureCollection) {
-    const key = code + ':' + (layer.source ? sourceKey(layer.source) : layer.kind);
+    if (data) {
+      let projected = vectorPaths.get(data);
+      if (!projected) {
+        projected = new Map();
+        vectorPaths.set(data, projected);
+      }
+      let path = projected.get(code);
+      if (!path) {
+        path = new Path2D();
+        for (const { geometry } of data.features) if (geometry) drawable(geometry, code, path);
+        projected.set(code, path);
+      }
+      return path;
+    }
+    const key = code + ':' + layer.kind;
     let path = paths.get(key);
     if (!path) {
       path = new Path2D();
       if (layer.kind === 'grid') for (const points of grid(code)) line(path, points, code);
       if (layer.kind === 'circle') line(path, ring(code === 'EPSG:3031' ? -66.5622 : 66.5622), code);
-      if (data) for (const { geometry } of data.features) if (geometry) drawable(geometry, code, path);
       paths.set(key, path);
     }
     return path;
@@ -123,14 +138,21 @@ export function projectedRenderer(sources: Map<string, FeatureCollection>): Scen
       }
       const groups = new Map(scene.layers.filter((layer) => layer.kind === 'group').map((group) => [group.id, group]));
       const boxes: number[][] = [];
+      let dateOverlay: { name: string; date: string; credit?: string } | undefined;
       for (const layer of orderedLayers(scene.layers).reverse()) {
         if (layer.kind === 'group' || !layer.visible) continue;
         const group = layer.group ? groups.get(layer.group) : undefined;
         if (group?.visible === false || (options.pass && layer.id !== options.pass && layer.group !== options.pass)) continue;
         const style = layer.style;
         const opacity = style.opacity * (group?.style.opacity ?? 1);
-        const data = layer.source ? sources.get(sourceKey(layer.source)) : undefined;
-        if ((layer.source && !data) || (layer.kind === 'route' && style.reveal <= 0)) continue;
+        const asset = layer.source ? sources.get(sourceKey(layer.source)) : undefined;
+        const series = asset?.type === 'GeographicSeries' ? asset : undefined;
+        const observation = series ? observationAt(series, scene.geographicTime) : undefined;
+        const data = asset?.type === 'FeatureCollection' ? asset : observation?.data;
+        if ((layer.source && !data) || (series && series.kind !== layer.kind) || (layer.kind === 'route' && style.reveal <= 0)) continue;
+        if (observation && layer.showObservationLabel && opacity > 0) {
+          dateOverlay = { name: layer.name, date: observationLabel(observation), credit: series?.credit };
+        }
         ctx.save();
         ctx.globalAlpha = opacity;
         ctx.strokeStyle = style.color;
@@ -210,6 +232,7 @@ export function projectedRenderer(sources: Map<string, FeatureCollection>): Scen
         }
         ctx.restore();
       }
+      if (dateOverlay) drawObservation(ctx, width, height, dateOverlay);
       if (options.draft?.route.length) {
         ctx.strokeStyle = '#ffcb83';
         ctx.lineWidth = 2 * unit;
@@ -230,6 +253,36 @@ export function projectedRenderer(sources: Map<string, FeatureCollection>): Scen
       ctx.restore();
     }
   };
+}
+
+function drawObservation(ctx: Context, width: number, height: number, label: { name: string; date: string; credit?: string }) {
+  const scale = Math.min(height / 1080, width / 560);
+  const x = 42 * scale;
+  const h = (label.credit ? 106 : 83) * scale;
+  const y = height - h - 40 * scale;
+  const font = '"Inter Variable", sans-serif';
+  ctx.save();
+  ctx.font = '650 ' + 36 * scale + 'px ' + font;
+  let cardWidth = ctx.measureText(label.date).width;
+  ctx.font = '600 ' + 16 * scale + 'px ' + font;
+  cardWidth = Math.max(cardWidth, ctx.measureText(label.name).width, ctx.measureText(label.credit ?? '').width);
+  cardWidth = Math.min(Math.max(cardWidth + 38 * scale, 320 * scale), width - 84 * scale);
+  const textWidth = cardWidth - 38 * scale;
+  ctx.fillStyle = 'rgba(9,22,32,.88)';
+  ctx.fillRect(x, y, cardWidth, h);
+  ctx.fillStyle = '#8cdceb';
+  ctx.fillRect(x, y, 3 * scale, h);
+  ctx.textBaseline = 'top';
+  ctx.fillText(label.name, x + 20 * scale, y + 12 * scale, textWidth);
+  ctx.fillStyle = '#edf8fc';
+  ctx.font = '650 ' + 36 * scale + 'px ' + font;
+  ctx.fillText(label.date, x + 20 * scale, y + 34 * scale, textWidth);
+  if (label.credit) {
+    ctx.fillStyle = '#aebfca';
+    ctx.font = '450 ' + 15 * scale + 'px ' + font;
+    ctx.fillText(label.credit, x + 20 * scale, y + 80 * scale, textWidth);
+  }
+  ctx.restore();
 }
 
 function point(ctx: Context, x: number, y: number, radius: number, color: string, solid: boolean) {

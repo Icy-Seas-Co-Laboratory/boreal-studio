@@ -3,14 +3,14 @@ import { save } from '@tauri-apps/plugin-dialog';
 import { Zip, ZipPassThrough } from 'fflate';
 import { fileStem } from '../../../../packages/project';
 import { projectedRenderer } from '../../../../packages/renderer';
-import { uid, type FeatureCollection, type Shot } from '../../../../packages/scene';
+import { uid, type GeographicAsset, type Shot } from '../../../../packages/scene';
 import { desktop, download, headerPath } from './platform';
 
 export type Format = 'png' | 'png-sequence' | 'prores4444' | 'h264';
 type Options = {
   format: Format;
   shot: Shot;
-  sources: Map<string, FeatureCollection>;
+  sources: Map<string, GeographicAsset>;
   frame: number;
   first: number;
   last: number;

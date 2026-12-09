@@ -18,9 +18,10 @@
   import { projectedRenderer, type SceneRenderer } from '../../../../packages/renderer';
   import { alaskaLocator, applyPreset, drawOn, freshShot, presets, projectFrom } from '../../../../packages/scene/examples';
   import {
-    geoJSON, makeLayer, makeStyle, projections, uid, type Camera as SceneCamera, type Coordinate, type FeatureCollection, type Layer,
+    geographicAsset, makeLayer, makeStyle, projections, uid, type Camera as SceneCamera, type Coordinate, type GeographicAsset, type GeographicSeries, type Layer,
     type Project, type Projection, type Property, type Shot, type Style, type Track
   } from '../../../../packages/scene';
+  import arcticSeaIceFile from '../../../../assets/examples/Arctic Sea Ice 2024.boreal?raw';
   import arcticExpeditionFile from '../../../../assets/examples/Arctic Expedition.boreal?raw';
   import Timeline from '../lib/Timeline.svelte';
   import Inspector from '../lib/Inspector.svelte';
@@ -139,7 +140,12 @@
   let missing = $state<string[]>([]);
   let sourceLoading = $state(true);
   let renderer = $state.raw<SceneRenderer>(projectedRenderer(new Map()));
-  let sources = $state.raw(new Map<string, FeatureCollection>());
+  let sources = $state.raw(new Map<string, GeographicAsset>());
+  const selectedSeries = $derived.by(() => {
+    const source = activeLayer?.source;
+    const data = source ? sources.get(sourceKey(source)) : undefined;
+    return data?.type === 'GeographicSeries' ? data : undefined;
+  });
   let canvas = $state<HTMLCanvasElement>();
   let composition = $state<HTMLDivElement>();
   let viewer = $state<HTMLDivElement>();
@@ -260,17 +266,26 @@
       modal = null; status('Project created');
     }
   }
-  async function example(alaska: boolean) {
+  function arcticSeaIce(): Project {
+    return { ...parseProject(arcticSeaIceFile), id: uid() };
+  }
+  async function example(makeProject: () => Project, openFrame = 0) {
     if (!await mayReplace()) return;
-    const next = alaska ? alaskaLocator() : arcticExpedition();
+    const next = makeProject();
     replace(next);
-    if (!alaska) { frame = 184; selection = [next.shots[0].layers[0].id]; }
+    if (makeProject === arcticExpedition) {
+      frame = openFrame;
+      selection = [next.shots[0].layers[0].id];
+    } else if (makeProject === arcticSeaIce) {
+      const layer = next.shots[0].layers.find((item) => item.showObservationLabel);
+      if (layer) selection = [layer.id];
+    }
     status('Example opened');
   }
-  async function saveArcticExample() {
+  async function saveExample(makeProject: () => Project) {
     menu = null;
     try {
-      if (await saveProject(arcticExpedition())) status('Example copy saved');
+      if (await saveProject(makeProject())) status('Example copy saved');
     } catch (reason) { fail(reason); }
   }
   function switchShot(id: string) {
@@ -322,10 +337,19 @@
       selection = selection.includes(id) ? selection.filter((item) => item !== id) : [id, ...selection];
     } else selection = [id];
   };
-  function addLayer(layer: Layer) {
-    if (shot.layers.length >= 500) { fail('This shot has reached its layer limit.'); return; }
-    commit((_, scene) => scene.layers.unshift(layer));
+  function addLayer(layer: Layer, temporal?: { series: GeographicSeries; embed?: boolean; attribution?: string }) {
+    if (shot.layers.length >= 500) { fail('This shot has reached its layer limit.'); return false; }
+    commit((draft, scene) => {
+      if (temporal) {
+        scene.geographicTime ??= Date.parse(temporal.series.observations[0].start);
+        if (temporal.embed && layer.source) draft.assets[sourceKey(layer.source)] = temporal.series;
+        const credit = temporal.attribution ?? temporal.series.credit;
+        if (credit && !draft.attribution.includes(credit)) draft.attribution.push(credit);
+      }
+      scene.layers.unshift(layer);
+    });
     selection = [layer.id]; left = 'layers'; menu = null;
+    return true;
   }
   function layerAction(action: string) {
     menu = null;
@@ -713,17 +737,19 @@
     downloadInfo = { name: entry.name, done: 0, total: entry.bytes };
     try {
       status('Loading ' + entry.name + '…');
-      await dataset(entry, { signal: controller.signal, progress: (done) => {
+      const data = await dataset(entry, { signal: controller.signal, progress: (done) => {
         downloadInfo = { name: entry.name, done, total: entry.bytes };
       } });
       controller.signal.throwIfAborted();
       installed = [...new Set([...bundled, ...await cachedDatasets(catalog)])];
       if (project.activeShot !== active) return;
-      addLayer(makeLayer(entry.name, entry.kind, {
+      const series = data.type === 'GeographicSeries' ? data : undefined;
+      const added = addLayer(makeLayer(entry.name, entry.kind, {
         source: { id: entry.id, version: entry.version },
-        style: makeStyle(entry.kind === 'fill' ? { fill: '#537180', fillOpacity: .8 } : {})
-      }));
-      status(entry.name + ' added · ' + entry.attribution);
+        showObservationLabel: series ? true : undefined,
+        style: makeStyle(entry.kind === 'fill' ? { fill: series ? '#a0dfed' : '#537180', fillOpacity: .8 } : {})
+      }), series ? { series, attribution: entry.attribution } : undefined);
+      if (added) status(entry.name + ' added · ' + entry.attribution);
     } catch (reason) {
       if (controller.signal.aborted) status('Dataset download cancelled');
       else fail(reason);
@@ -762,7 +788,16 @@
         if (points.length < 2 || points.length > 50000) throw new Error('CSV route needs 2 to 50,000 valid points.');
         addLayer(makeLayer(name, 'route', { points, style: makeStyle({ color: '#f4b465', width: 2.6 }) }));
       } else {
-        const data = geoJSON.parse(JSON.parse(contents));
+        const data = geographicAsset.parse(JSON.parse(contents));
+        if (data.type === 'GeographicSeries') {
+          const added = addLayer(makeLayer(name, data.kind, {
+            source: { id: 'import/' + uid(), version: '1' },
+            style: makeStyle(data.kind === 'fill' ? { fill: '#a0dfed', fillOpacity: .8 } : {}),
+            showObservationLabel: true
+          }), { series: data, embed: true });
+          if (added) status(name + ' imported');
+          return;
+        }
         const kinds = new Map<Layer['kind'], typeof data.features>();
         for (const feature of data.features) {
           if (!feature.geometry) continue;
@@ -1029,9 +1064,11 @@
           {/if}
           <div class="menu-divider"></div>
           <span class="menu-label">EXAMPLE PROJECTS</span>
-          <button onclick={() => example(false)}><Clapperboard size={15} /> Arctic Expedition</button>
-          <button onclick={() => example(true)}><Clapperboard size={15} /> Alaska Locator</button>
-          <button onclick={saveArcticExample}><ArrowDownToLine size={15} /> Save Arctic Expedition copy…</button>
+          <button onclick={() => example(arcticExpedition, 184)}><Clapperboard size={15} /> Arctic Expedition</button>
+          <button onclick={() => example(alaskaLocator)}><Clapperboard size={15} /> Alaska Locator</button>
+          <button onclick={() => example(arcticSeaIce)}><Clapperboard size={15} /> Arctic Sea Ice 2024</button>
+          <button onclick={() => saveExample(arcticSeaIce)}><ArrowDownToLine size={15} /> Save Arctic Sea Ice copy…</button>
+          <button onclick={() => saveExample(arcticExpedition)}><ArrowDownToLine size={15} /> Save Arctic Expedition copy…</button>
           {#if pendingRecovery}
             <div class="menu-divider"></div>
             <button onclick={restoreRecovery}><Undo2 size={15} /> Restore autosave</button>
@@ -1078,7 +1115,7 @@
                   <button onclick={() => setTool('route')}><Route size={15} /> Draw route</button>
                   <button onclick={() => setTool('marker')}><MapPin size={15} /> Place annotation</button>
                   <button onclick={() => { left = 'sources'; menu = null; }}><Database size={15} /> Browse datasets</button>
-                  <button onclick={() => { importInput.click(); menu = null; }}><FolderOpen size={15} /> Import GeoJSON or CSV</button>
+                  <button onclick={() => { importInput.click(); menu = null; }}><FolderOpen size={15} /> Import geography…</button>
                   <button onclick={() => addLayer(makeLayer('Geographic labels', 'label'))}><MapPin size={15} /> Geographic labels</button>
                   <button onclick={() => addLayer(makeLayer('Graticule', 'grid', { style: makeStyle({ opacity: .35 }) }))}><Grid3X3 size={15} /> Graticule</button>
                   <button onclick={() => addLayer(makeLayer(shot.projection === 'EPSG:3031' ? 'Antarctic Circle' : 'Arctic Circle', 'circle', { style: makeStyle({ dash: true }) }))}><Circle size={15} /> Polar circle</button>
@@ -1111,7 +1148,7 @@
             {#if catalogLoading}<p class="muted">Loading catalog…</p>{/if}
             {#each catalog.filter((entry) => (entry.name + ' ' + entry.category).toLowerCase().includes(search.toLowerCase())) as entry (sourceKey(entry))}
               <div class="source-item">
-                <div><strong>{entry.name}</strong><span>{entry.category} · {entry.scale} · {entry.version}</span><span>{entry.coverage} · {Math.ceil(entry.bytes / 1024)} KB · {installed.includes(sourceKey(entry)) ? 'Available offline' : 'Download'}</span><a href={entry.source} target="_blank" rel="noreferrer" title={entry.license}>{entry.attribution}</a></div>
+                <div><strong>{entry.name}</strong><span>{entry.category} · {entry.scale} · {entry.version}{entry.temporal ? ' · Time series' : ''}</span><span>{entry.coverage} · {Math.ceil(entry.bytes / 1024)} KB · {installed.includes(sourceKey(entry)) ? 'Available offline' : 'Download'}</span><a href={entry.source} target="_blank" rel="noreferrer" title={entry.license}>{entry.attribution}</a></div>
                 <button class="icon" title={'Add ' + entry.name} aria-label={'Add ' + entry.name} disabled={!!downloadInfo} onclick={() => addDataset(entry)}><Plus size={15} /></button>
               </div>
             {/each}
@@ -1131,8 +1168,8 @@
         {:else if left === 'assets'}
           <div class="sidebar-content library">
             <h2>Project assets</h2>
-            <button class="secondary" onclick={() => importInput.click()}><FolderOpen size={14} /> Import GeoJSON or CSV</button>
-            <p class="muted">Drop a GeoJSON file, route CSV, or .boreal project into the workspace.</p>
+            <button class="secondary" onclick={() => importInput.click()}><FolderOpen size={14} /> Import geography…</button>
+            <p class="muted">Drop a GeoJSON file, geographic series JSON, route CSV, or .boreal project into the workspace.</p>
             {#each shot.layers.filter((layer) => layer.source?.id.startsWith('import/') || layer.kind === 'route' || layer.kind === 'marker') as item (item.id)}
               <button class="asset-link" onclick={() => { select(item.id); left = 'layers'; }}><ChevronRight size={13} />{item.name}</button>
             {/each}
@@ -1252,7 +1289,8 @@
       <aside class="sidebar right-sidebar" aria-label="Inspector">
         <Inspector {shot} {evaluated} {selected} {frame} {autoKey} setAutoKey={() => autoKey = !autoKey} {camera} {applyStyle} {addKey}
           rename={(name) => { if (name.trim()) patchLayer(selected, { name: name.trim() }); }}
-          annotation={(id, text) => patchLayer(id, { text })} {jump} drawOn={animateRoute} {fade} {updateShot} {moveCamera} {setGeographicTime} editRoute={editableRoute ? editRoute : undefined} />
+          annotation={(id, text) => patchLayer(id, { text })} {jump} drawOn={animateRoute} {fade} {updateShot} {moveCamera} {setGeographicTime} editRoute={editableRoute ? editRoute : undefined}
+          series={selectedSeries} setObservationLabel={(value) => patchLayer(selected, { showObservationLabel: value })} />
       </aside>
     {/if}
   </main>

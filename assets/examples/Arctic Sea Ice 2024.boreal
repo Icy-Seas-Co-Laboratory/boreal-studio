@@ -1,0 +1,201 @@
+{
+  "schemaVersion": 1,
+  "id": "arctic-sea-ice-2024",
+  "name": "Arctic Sea Ice 2024",
+  "activeShot": "arctic-ice",
+  "shots": [
+    {
+      "id": "arctic-ice",
+      "name": "A year of Arctic sea ice",
+      "width": 3840,
+      "height": 2160,
+      "rate": {
+        "numerator": 24,
+        "denominator": 1
+      },
+      "frames": 288,
+      "projection": "EPSG:3413",
+      "renderer": "projected",
+      "background": {
+        "type": "gradient",
+        "color": "#163749",
+        "end": "#081722"
+      },
+      "camera": {
+        "longitude": -45,
+        "latitude": 90,
+        "scale": 0.94,
+        "bearing": -20
+      },
+      "layers": [
+        {
+          "id": "region-labels",
+          "name": "Geographic labels",
+          "kind": "label",
+          "visible": true,
+          "locked": false,
+          "style": {
+            "color": "#ced9db",
+            "fill": "#33454a",
+            "opacity": 0.94,
+            "fillOpacity": 1,
+            "width": 1.2,
+            "size": 19,
+            "dash": false,
+            "halo": true,
+            "reveal": 1
+          }
+        },
+        {
+          "id": "coastlines",
+          "name": "Coastlines",
+          "kind": "line",
+          "visible": true,
+          "locked": false,
+          "source": {
+            "id": "natural-earth/coastlines",
+            "version": "5.1.2"
+          },
+          "style": {
+            "color": "#709cae",
+            "fill": "#33454a",
+            "opacity": 0.93,
+            "fillOpacity": 1,
+            "width": 1.25,
+            "size": 15,
+            "dash": false,
+            "halo": true,
+            "reveal": 1
+          }
+        },
+        {
+          "id": "monthly-ice",
+          "name": "Monthly Arctic sea ice extent",
+          "kind": "fill",
+          "visible": true,
+          "locked": false,
+          "source": {
+            "id": "nsidc/g02135-arctic-2024",
+            "version": "4.0"
+          },
+          "style": {
+            "color": "#a8bfc1",
+            "fill": "#a0dfed",
+            "opacity": 1,
+            "fillOpacity": 0.9,
+            "width": 1.2,
+            "size": 15,
+            "dash": false,
+            "halo": true,
+            "reveal": 1
+          },
+          "showObservationLabel": true
+        },
+        {
+          "id": "land",
+          "name": "Land",
+          "kind": "fill",
+          "visible": true,
+          "locked": false,
+          "source": {
+            "id": "natural-earth/land",
+            "version": "5.1.2"
+          },
+          "style": {
+            "color": "#a8bfc1",
+            "fill": "#294452",
+            "opacity": 1,
+            "fillOpacity": 1,
+            "width": 1.2,
+            "size": 15,
+            "dash": false,
+            "halo": true,
+            "reveal": 1
+          }
+        },
+        {
+          "id": "graticule",
+          "name": "Graticule",
+          "kind": "grid",
+          "visible": true,
+          "locked": false,
+          "style": {
+            "color": "#85a5b0",
+            "fill": "#33454a",
+            "opacity": 0.4,
+            "fillOpacity": 1,
+            "width": 0.8,
+            "size": 15,
+            "dash": false,
+            "halo": true,
+            "reveal": 1
+          }
+        }
+      ],
+      "tracks": [
+        {
+          "id": "monthly-observations",
+          "target": "shot",
+          "property": "geographicTime",
+          "interpolation": "hold",
+          "keys": [
+            {
+              "frame": 0,
+              "value": 1704067200000
+            },
+            {
+              "frame": 24,
+              "value": 1706745600000
+            },
+            {
+              "frame": 48,
+              "value": 1709251200000
+            },
+            {
+              "frame": 72,
+              "value": 1711929600000
+            },
+            {
+              "frame": 96,
+              "value": 1714521600000
+            },
+            {
+              "frame": 120,
+              "value": 1717200000000
+            },
+            {
+              "frame": 144,
+              "value": 1719792000000
+            },
+            {
+              "frame": 168,
+              "value": 1722470400000
+            },
+            {
+              "frame": 192,
+              "value": 1725148800000
+            },
+            {
+              "frame": 216,
+              "value": 1727740800000
+            },
+            {
+              "frame": 240,
+              "value": 1730419200000
+            },
+            {
+              "frame": 264,
+              "value": 1733011200000
+            }
+          ]
+        }
+      ],
+      "geographicTime": 1704067200000
+    }
+  ],
+  "assets": {},
+  "attribution": [
+    "Fetterer, F., Knowles, K., Meier, W. N., Savoie, M., Windnagel, A. K., & Stafford, T. (2025). Sea Ice Index, Version 4 (G02135). NSIDC. https://doi.org/10.7265/a98x-0f50. Northern Hemisphere monthly sea ice extent polygon shapefiles, January–December 2024.",
+    "Made with Natural Earth"
+  ]
+}

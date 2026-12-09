@@ -30,6 +30,7 @@ export const layerSchema = z.object({
   id, name: label, kind: z.enum(layerKinds), visible: z.boolean(), locked: z.boolean().default(false),
   group: id.optional(), source: z.object({ id, version: id }).optional(),
   points: z.array(coordinate).max(50000).optional(), text: z.string().max(500).optional(),
+  showObservationLabel: z.boolean().optional(),
   style: styleSchema
 });
 export const cameraSchema = z.object({
@@ -85,11 +86,41 @@ export const geoJSON = z.object({
   })).max(100000)
 });
 export type FeatureCollection = z.infer<typeof geoJSON>;
+export const geographicSeries = z.object({
+  type: z.literal('GeographicSeries'),
+  kind: z.enum(['fill', 'line', 'label']),
+  credit: z.string().trim().min(1).max(160).optional(),
+  observations: z.array(z.object({
+    start: z.iso.date(),
+    end: z.iso.date(),
+    label: z.string().trim().min(1).max(80).optional(),
+    data: geoJSON
+  })).min(1).max(1000)
+}).superRefine((series, ctx) => {
+  const allowed = {
+    fill: ['Polygon', 'MultiPolygon'],
+    line: ['LineString', 'MultiLineString'],
+    label: ['Point']
+  }[series.kind];
+  series.observations.forEach((item, index) => {
+    if (item.end <= item.start || (index > 0 && item.start < series.observations[index - 1].end)) {
+      ctx.addIssue({ code: 'custom', path: ['observations', index], message: 'Observation intervals must be sorted and non-overlapping, with start before end.' });
+    }
+    if (item.data.features.some(({ geometry }) => geometry && !allowed.includes(geometry.type))) {
+      ctx.addIssue({ code: 'custom', path: ['observations', index, 'data'], message: 'Geometry does not match the series layer kind.' });
+    }
+  });
+});
+export const geographicAsset = z.discriminatedUnion('type', [geoJSON, geographicSeries]);
+export type GeographicSeries = z.infer<typeof geographicSeries>;
+export type GeographicAsset = z.infer<typeof geographicAsset>;
+export type Observation = GeographicSeries['observations'][number];
+
 export type { Geometry };
 export const projectSchema = z.object({
   schemaVersion: z.literal(1), id, name: label, activeShot: id,
   shots: z.array(shotSchema).min(1).max(50),
-  assets: z.record(z.string(), geoJSON).default({}),
+  assets: z.record(z.string(), geographicAsset).default({}),
   attribution: z.array(z.string()).default([])
 }).superRefine((project, ctx) => {
   const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: 'custom', path, message });

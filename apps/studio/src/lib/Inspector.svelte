@@ -1,19 +1,21 @@
 <script lang="ts">
   import { Camera as CameraIcon, ChevronDown, Crosshair, Diamond, Layers3, SlidersHorizontal } from '@lucide/svelte';
   import { fps, timecode } from '../../../../packages/animation';
-  import { frameRates, type Camera, type Layer, type Property, type Shot, type Style } from '../../../../packages/scene';
+  import { observationAt, observationLabel } from '../../../../packages/geography/observations';
+  import { frameRates, type GeographicSeries, type Camera, type Layer, type Property, type Shot, type Style } from '../../../../packages/scene';
   let {
-    shot, evaluated, selected, frame, autoKey, setAutoKey, camera, applyStyle, addKey, rename, annotation, jump, drawOn, fade, updateShot, moveCamera, setGeographicTime, editRoute
+    shot, evaluated, selected, frame, autoKey, setAutoKey, camera, applyStyle, addKey, rename, annotation, jump, drawOn, fade, updateShot, moveCamera, setGeographicTime, editRoute, series, setObservationLabel
   }: {
     shot: Shot; evaluated: Shot; selected: string; frame: number; autoKey: boolean;
     setAutoKey: () => void; camera: (properties: Partial<Camera>) => void;
     applyStyle: (id: string, properties: Partial<Style>) => void; addKey: (target: string, property: Property) => void;
     rename: (name: string) => void; annotation: (id: string, text: string) => void; jump: (id: string) => void;
     drawOn: (id: string, start: number, duration: number) => void; fade: (id: string) => void;
-    updateShot: (values: Partial<Shot>) => void; moveCamera: (direction: 'in' | 'out') => void; setGeographicTime: (value: number) => void; editRoute?: () => void;
+    updateShot: (values: Partial<Shot>) => void; moveCamera: (direction: 'in' | 'out') => void; setGeographicTime: (value: number) => void; editRoute?: () => void; series?: GeographicSeries; setObservationLabel: (visible: boolean) => void;
   } = $props();
   const rawLayer = $derived(shot.layers.find((item) => item.id === selected));
   const layer = $derived(evaluated.layers.find((item) => item.id === selected));
+  const observation = $derived(series ? observationAt(series, evaluated.geographicTime) : undefined);
   let seconds = $state(10);
   let start = $state(.5);
   let tab = $state<'properties' | 'animation'>('properties');
@@ -68,6 +70,16 @@
           {/if}
         </div>
       </details>
+      {#if series}
+        <details open>
+          <summary><ChevronDown size={13} /> Observations</summary>
+          <div class="fields">
+            <div class="field"><span>Observation</span><span class="field-value">{observation ? observationLabel(observation) : 'No observation'}</span></div>
+            <label class="field"><span>Label in render</span><input type="checkbox" checked={current.showObservationLabel ?? false}
+              disabled={current.locked} onchange={(event) => setObservationLabel(event.currentTarget.checked)} /></label>
+          </div>
+        </details>
+      {/if}
       <details open>
         <summary><ChevronDown size={13} /> Appearance</summary>
         <div class="fields">

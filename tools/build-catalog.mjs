@@ -42,4 +42,15 @@ const entries = await Promise.all(datasets.map(async ([id, name, file, kind, cat
     renderers: ['projected'], dependencies: []
   };
 }));
+const iceFile = 'arctic-sea-ice-2024.json';
+const ice = await readFile(new URL(iceFile, root));
+entries.push({
+  id: 'nsidc/g02135-arctic-2024', name: 'Arctic sea ice extent · 2024', version: '4.0',
+  category: 'Cryosphere', kind: 'fill', temporal: true, coverage: 'Northern Hemisphere',
+  description: 'Twelve monthly sea ice extent polygons, January–December 2024.',
+  scale: '25 km source grid', crs: 'EPSG:4326', license: 'NSIDC data citation required',
+  attribution: 'Fetterer et al. (2025), Sea Ice Index v4, NSIDC (G02135), doi:10.7265/a98x-0f50',
+  source: 'https://nsidc.org/data/g02135/versions/4', asset: iceFile, bytes: ice.length,
+  sha256: createHash('sha256').update(ice).digest('hex'), renderers: ['projected'], dependencies: []
+});
 await writeFile(new URL('catalog.json', root), JSON.stringify({ schemaVersion: 1, entries }, null, 2) + '\n');
