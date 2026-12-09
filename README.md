@@ -16,7 +16,7 @@ Open [the local editor](http://127.0.0.1:1420). For the native window and video 
 ## Make a 4K Arctic overlay
 
 1. Choose **New project** in the toolbar. The default shot is UHD 4K at 24 fps, 15 seconds long, with Arctic Polar Stereographic and a transparent background. Use the layer eyes to control coastlines, labels, the Arctic Circle, land, and the graticule.
-2. Select **Draw route** in the viewport, click at least two waypoints, and choose **Finish route**. Use the inspector to adjust the amber stroke or replace the color.
+2. Select **Draw route** in the viewport, click at least two waypoints, and choose **Finish route**. Use the inspector to adjust the amber stroke or replace the color. Choose **Edit waypoints** to drag points, insert one after the selected waypoint, or delete it. The route keeps its animation and style.
 3. In the route inspector, leave **Duration** at 10 seconds and click **Apply Draw On**. The animation follows distance along WGS 84 geodesics. Select **Camera → Animation → Animate zoom in** for a smooth move. To set a custom move, use the diamonds next to camera properties at different playhead positions.
 4. Scrub the ruler or press Space to preview. The flags set the work area and the loop control toggles repetition. Save a `.boreal` file using the toolbar.
 5. Choose **Export**. Select **PNG sequence** or **ProRes 4444 MOV** in the desktop app. A browser sequence downloads as a ZIP. Choose a render pass to export only a specific layer or group. Use the shot rate from `sequence.json` when importing image sequences into an editor.

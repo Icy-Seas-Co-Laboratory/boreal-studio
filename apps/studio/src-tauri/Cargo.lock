@@ -154,12 +154,14 @@ version = "0.1.0"
 dependencies = [
  "fs2",
  "png",
+ "rustix",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

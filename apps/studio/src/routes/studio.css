@@ -105,7 +105,7 @@ select option { background: var(--panel); color: var(--text); }
 .left-bottom { flex: 0 0 35px; display: flex; gap: 2px; align-items: center; padding: 0 6px; border-top: 1px solid var(--border); }
 .preset-link { margin-left: auto; color: var(--muted); white-space: nowrap; padding: 3px; }
 .preset-link:hover { color: var(--cyan); }
-.layer-context { bottom: 34px; left: 10px; }
+.layer-context { position: fixed; max-height: calc(100dvh - 8px); overflow: auto; }
 .library { padding: 10px 12px 18px; }
 .library h2 { margin: 3px 0 12px; font-size: 13px; font-weight: 650; }
 .library input { width: 100%; }
@@ -297,3 +297,20 @@ details[open] summary svg { transform: none; }
 }
 .brand-second { margin-left: 3px; }
 .catalog-clear { margin-top: 8px; }
+
+.waypoint-handle {
+  position: absolute;
+  z-index: 2;
+  width: 13px;
+  height: 13px;
+  padding: 0;
+  transform: translate(-50%, -50%);
+  border: 2px solid #ffcb83;
+  border-radius: 50%;
+  background: #17242f;
+  cursor: grab;
+}
+.waypoint-handle.chosen { background: #ffcb83; box-shadow: 0 0 0 2px #17242f; }
+.waypoint-handle:active { cursor: grabbing; }
+.waypoint-toolbar { z-index: 3; }
+.waypoint-toolbar button[aria-pressed="true"] { border-color: #ffcb83; }

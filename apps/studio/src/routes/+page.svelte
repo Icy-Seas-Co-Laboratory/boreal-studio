@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, untrack } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import Papa from 'papaparse';
   import { asset } from '$app/paths';
   import {
@@ -61,7 +61,24 @@
   let checker = $state(false);
   let quality = $state<'Draft' | 'Half' | 'Full'>('Full');
   let dark = $state(true);
-  let tool = $state<'pan' | 'route' | 'marker'>('pan');
+  let tool = $state<'pan' | 'route' | 'marker' | 'edit-route'>('pan');
+  let editedRouteId = $state<string>();
+  let waypoint = $state(0);
+  let insertingWaypoint = $state(false);
+  let waypointDrag = $state.raw<{ index: number; pointer: number; point?: Coordinate }>();
+  const editableRoute = $derived(activeLayer?.kind === 'route' && activeLayer.visible && !activeLayer.locked &&
+    !shot.layers.some((layer) => layer.id === activeLayer?.group && (!layer.visible || layer.locked)) ? activeLayer : undefined);
+  const editingRoute = $derived(tool === 'edit-route' && editableRoute?.id === editedRouteId ? editableRoute : undefined);
+  const editingPoints = $derived.by(() => {
+    const points = editingRoute?.points ?? [];
+    const drag = waypointDrag;
+    return drag?.point ? points.map((point, index) => index === drag.index ? drag.point! : point) : points;
+  });
+  const waypointPositions = $derived.by(() => {
+    if (!editingRoute) return [];
+    const view = renderer.view(evaluated, Math.max(1, canvasSize.width - 2), Math.max(1, canvasSize.height - 2));
+    return editingPoints.map(view.project);
+  });
   let coords = $state<Coordinate | null>(null);
   let routeDraft = $state.raw<Coordinate[]>([]);
   let pan = $state<{ x: number; y: number; camera: SceneCamera; pointer: number }>();
@@ -73,6 +90,39 @@
   let timelineHeight = $state(229);
   let search = $state('');
   let menu = $state<'file' | 'add' | 'layer' | 'help' | null>(null);
+  let layerMenu = $state<HTMLDivElement>();
+  let menuAnchor = $state.raw<{ x: number; y: number; trigger: HTMLElement }>();
+
+  async function openLayerMenu(event: MouseEvent | KeyboardEvent, layer?: Layer) {
+    event.preventDefault();
+    const element = event.currentTarget as HTMLElement;
+    const trigger = element.querySelector<HTMLElement>('.layer-name') ?? element;
+    if (!layer && menu === 'layer') { menu = null; return; }
+    if (layer && !selection.includes(layer.id)) {
+      select(layer.id);
+      selectedKeys = [];
+    }
+    const bounds = trigger.getBoundingClientRect();
+    const atPointer = event instanceof MouseEvent && event.type === 'contextmenu' && !!(event.clientX || event.clientY);
+    menuAnchor = {
+      x: atPointer ? event.clientX : bounds.left,
+      y: atPointer ? event.clientY : layer ? bounds.bottom : bounds.top - 4,
+      trigger
+    };
+    menu = 'layer';
+    await tick();
+    if (menu !== 'layer' || !layerMenu) return;
+    const rect = layerMenu.getBoundingClientRect();
+    const y = !layer || menuAnchor.y + rect.height > window.innerHeight ? menuAnchor.y - rect.height : menuAnchor.y;
+    layerMenu.style.left = clamp(menuAnchor.x, 4, Math.max(4, window.innerWidth - rect.width - 4)) + 'px';
+    layerMenu.style.top = clamp(y, 4, Math.max(4, window.innerHeight - rect.height - 4)) + 'px';
+    layerMenu.querySelector<HTMLButtonElement>('button')?.focus({ preventScroll: true });
+  }
+  function dismissLayerMenu(event: PointerEvent) {
+    if (menu !== 'layer') return;
+    const target = event.target as Node;
+    if (!layerMenu?.contains(target) && !menuAnchor?.trigger.contains(target)) menu = null;
+  }
   let modal = $state<'new' | 'export' | null>(null);
   let dialog: HTMLDialogElement;
   let fileInput: HTMLInputElement;
@@ -467,7 +517,7 @@
 
   function setTool(value: typeof tool) {
     menu = null; stop();
-    tool = value; routeDraft = [];
+    tool = value; routeDraft = []; waypointDrag = undefined; insertingWaypoint = false;
     if (value === 'route') status('Click the map to add waypoints. Press Enter to finish.');
     if (value === 'marker') status('Click the map to place a geographic annotation.');
     if (value === 'pan') status('');
@@ -479,13 +529,56 @@
     }));
     tool = 'pan'; routeDraft = []; status('Route created');
   }
+  function editRoute() {
+    if (!editableRoute) return;
+    setTool('edit-route');
+    editedRouteId = editableRoute.id;
+    waypoint = 0;
+    status('Drag a waypoint to move it, or select it to insert or delete a waypoint.');
+  }
+  function startWaypointDrag(event: PointerEvent, index: number) {
+    if (event.button !== 0 || insertingWaypoint) return;
+    event.stopPropagation();
+    stop();
+    waypoint = index;
+    waypointDrag = { index, pointer: event.pointerId };
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+  }
+  function deleteWaypoint() {
+    if (!editingRoute?.points || editingRoute.points.length <= 2) return;
+    const index = Math.min(waypoint, editingRoute.points.length - 1);
+    const points = editingRoute.points.filter((_, at) => at !== index);
+    patchLayer(editingRoute.id, { points });
+    waypoint = Math.min(index, points.length - 1);
+    insertingWaypoint = false;
+  }
+  function insertWaypoint(point: Coordinate) {
+    if (!editingRoute?.points || editingRoute.points.length >= 50000) return;
+    const points = [...editingRoute.points];
+    waypoint = Math.min(waypoint + 1, points.length);
+    points.splice(waypoint, 0, point);
+    patchLayer(editingRoute.id, { points });
+    insertingWaypoint = false;
+    status('Waypoint inserted');
+  }
   function pointAt(event: PointerEvent, scene = evaluated): Coordinate | null {
     const bounds = composition?.getBoundingClientRect();
-    return bounds ? renderer.view(scene, bounds.width, bounds.height).unproject([event.clientX - bounds.left, event.clientY - bounds.top]) : null;
+    if (!bounds || !composition) return null;
+    return renderer.view(scene, composition.clientWidth, composition.clientHeight).unproject([
+      event.clientX - bounds.left - composition.clientLeft, event.clientY - bounds.top - composition.clientTop
+    ]);
   }
   function mapDown(event: PointerEvent) {
     if (event.button !== 0 || modal) return;
     menu = null;
+    if (editingRoute) {
+      if (insertingWaypoint) {
+        const point = pointAt(event);
+        if (point) insertWaypoint(point);
+      }
+      return;
+    }
+    if (tool === 'edit-route') setTool('pan');
     if (tool !== 'pan') {
       const point = pointAt(event);
       if (!point) return;
@@ -501,7 +594,12 @@
     (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
   }
   function mapMove(event: PointerEvent) {
-    coords = pointAt(event, previewCamera ? { ...evaluated, camera: previewCamera } : evaluated);
+    const point = pointAt(event, previewCamera ? { ...evaluated, camera: previewCamera } : evaluated);
+    coords = point;
+    if (waypointDrag?.pointer === event.pointerId) {
+      if (point && event.buttons === 1) waypointDrag = { ...waypointDrag, point };
+      return;
+    }
     if (pan?.pointer !== event.pointerId || Math.hypot(event.clientX - pan.x, event.clientY - pan.y) < 2) return;
     const box = composition!.getBoundingClientRect();
     const view = renderer.view({ ...evaluated, camera: pan.camera }, box.width, box.height);
@@ -509,6 +607,15 @@
     if (next) previewCamera = { ...pan.camera, longitude: next[0], latitude: next[1] };
   }
   function mapUp(event: PointerEvent) {
+    if (waypointDrag?.pointer === event.pointerId) {
+      const drag = waypointDrag;
+      waypointDrag = undefined;
+      if (event.type === 'pointerup' && drag.point && editingRoute?.points) {
+        patchLayer(editingRoute.id, { points: editingRoute.points.map((point, index) =>
+          index === drag.index ? drag.point! : point) });
+      }
+      return;
+    }
     if (pan?.pointer !== event.pointerId) return;
     if (event.type === 'pointerup' && previewCamera) camera({ longitude: previewCamera.longitude, latitude: previewCamera.latitude });
     else if (event.type === 'pointerup') {
@@ -707,6 +814,12 @@
   function dismiss() { if (!exportBusy) modal = null; }
   function keyboard(event: KeyboardEvent) {
     const input = event.target as HTMLElement;
+    if (event.key === 'Escape' && menu === 'layer') {
+      event.preventDefault();
+      menu = null;
+      menuAnchor?.trigger.focus();
+      return;
+    }
     if (modal || /INPUT|SELECT|TEXTAREA/.test(input.tagName) || input.isContentEditable) return;
     const mod = event.metaKey || event.ctrlKey;
     const key = event.key.toLowerCase();
@@ -721,6 +834,7 @@
     else if (key === 'delete' || key === 'backspace') {
       event.preventDefault();
       if (tool === 'route') routeDraft = routeDraft.slice(0, -1);
+      else if (editingRoute) deleteWaypoint();
       else if (selectedKeys.length) removeKeys();
       else layerAction('delete');
     } else if (key === 'enter' && tool === 'route' && input.tagName !== 'BUTTON') finishRoute();
@@ -820,7 +934,10 @@
     if (!ctx) return;
     const camera = previewCamera;
     const scene = camera ? { ...evaluated, camera, tracks: [] } : shot;
-    renderer.render(ctx, width, height, scene, frame, { draft: { route: routeDraft } });
+    renderer.render(ctx, width, height, scene, frame, { draft: { route: editingRoute ? editingPoints : routeDraft } });
+  });
+  $effect(() => {
+    if (tool === 'edit-route' && !editingRoute) setTool('pan');
   });
   $effect(() => {
     if (modal && dialog && !dialog.open) dialog.showModal();
@@ -833,7 +950,7 @@
   <meta name="description" content="An Arctic-first editor for cinematic cartography and geographic motion graphics." />
   <link rel="icon" href={asset('boreal.png')} />
 </svelte:head>
-<svelte:window onkeydown={keyboard} ononline={network} onoffline={network} />
+<svelte:window onkeydown={keyboard} onpointerdown={dismissLayerMenu} onresize={() => { if (menu === 'layer') menu = null; }} ononline={network} onoffline={network} />
 <input type="file" accept=".boreal,application/json" hidden bind:this={fileInput} onchange={(e) => { void fileOpen(e.currentTarget.files?.[0]); e.currentTarget.value = ''; }} />
 <input type="file" accept=".geojson,.json,.csv" hidden bind:this={importInput} onchange={(e) => { void importFile(e.currentTarget.files?.[0]); e.currentTarget.value = ''; }} />
 <div class="studio" class:light={!dark} style:--timeline-height={timelineHeight + 'px'}>
@@ -938,16 +1055,8 @@
           <div class="left-bottom">
             <button class="icon" title="Move layer up" aria-label="Move layer up" disabled={!activeLayer || activeLayer.locked} onclick={() => reorder(selected, -1)}><ArrowUp size={15} /></button>
             <button class="icon" title="Move layer down" aria-label="Move layer down" disabled={!activeLayer || activeLayer.locked} onclick={() => reorder(selected, 1)}><ArrowDown size={15} /></button>
-            <button class="icon" title="Layer actions" aria-label="Layer actions" disabled={!activeLayer} onclick={() => menu = menu === 'layer' ? null : 'layer'}><ChevronDown size={15} /></button>
+            <button class="icon" title="Layer actions" aria-label="Layer actions" disabled={!activeLayer} aria-expanded={menu === 'layer'} onclick={(event) => openLayerMenu(event)}><ChevronDown size={15} /></button>
             <button class="preset-link" onclick={() => { left = 'presets'; menu = null; }}>Style presets <ChevronRight size={13} /></button>
-            {#if menu === 'layer'}
-              <div class="menu layer-context" role="group" aria-label="Layer actions">
-                <button onclick={() => layerAction('duplicate')}>Duplicate</button>
-                <button onclick={() => layerAction('group')}>Group selected</button>
-                <button onclick={() => layerAction('ungroup')}>Ungroup selected</button>
-                <button onclick={() => layerAction('delete')}>Delete selected</button>
-              </div>
-            {/if}
           </div>
         {:else if left === 'sources'}
           <div class="sidebar-content library">
@@ -1041,6 +1150,17 @@
             style:width={canvasSize.width + 'px'} style:height={canvasSize.height + 'px'}
             role="application" aria-label="Interactive map canvas" onpointerdown={mapDown} onpointermove={mapMove} onpointerup={mapUp} onpointercancel={mapUp} onpointerleave={() => coords = null}>
             <canvas bind:this={canvas} aria-label="Projected map preview"></canvas>
+            {#if editingRoute}
+              {#each waypointPositions as [x, y], index}
+                {#if x >= 0 && y >= 0 && x <= canvasSize.width - 2 && y <= canvasSize.height - 2}
+                  <button class="waypoint-handle" class:chosen={waypoint === index}
+                    aria-label={'Waypoint ' + (index + 1)} aria-pressed={waypoint === index}
+                    style:left={x + 'px'} style:top={y + 'px'}
+                    onpointerdown={(event) => startWaypointDrag(event, index)}
+                    onclick={() => { if (!insertingWaypoint) waypoint = index; }}></button>
+                {/if}
+              {/each}
+            {/if}
             {#if gridGuides}<div class="safe-guides"><span></span></div>{/if}
             <div class="crop crop-tl"></div><div class="crop crop-tr"></div><div class="crop crop-bl"></div><div class="crop crop-br"></div>
           </div>
@@ -1060,6 +1180,16 @@
         </div>
         {#if tool === 'route'}
           <div class="drawing-bar"><span>{routeDraft.length} waypoints</span><button class="secondary" onclick={() => setTool('pan')}>Cancel</button><button class="primary" disabled={routeDraft.length < 2} onclick={finishRoute}>Finish route</button></div>
+        {:else if editingRoute}
+          <div class="drawing-bar waypoint-toolbar">
+            <span>Waypoint {Math.min(waypoint + 1, editingPoints.length)} of {editingPoints.length}</span>
+            <button class="secondary" aria-pressed={insertingWaypoint} disabled={editingPoints.length >= 50000} onclick={() => {
+              insertingWaypoint = !insertingWaypoint;
+              if (insertingWaypoint) status('Click the map to insert a waypoint after the selection.');
+            }}>{insertingWaypoint ? 'Cancel insert' : 'Insert after'}</button>
+            <button class="secondary" disabled={editingPoints.length <= 2} onclick={deleteWaypoint}>Delete waypoint</button>
+            <button class="primary" onclick={() => setTool('pan')}>Done</button>
+          </div>
         {:else if sourceLoading}<div class="loading-map">Loading geography…</div>{/if}
       </div>
       <div class="view-footer">
@@ -1076,7 +1206,7 @@
       <aside class="sidebar right-sidebar" aria-label="Inspector">
         <Inspector {shot} {evaluated} {selected} {frame} {autoKey} setAutoKey={() => autoKey = !autoKey} {camera} {applyStyle} {addKey}
           rename={(name) => { if (name.trim()) patchLayer(selected, { name: name.trim() }); }}
-          annotation={(id, text) => patchLayer(id, { text })} {jump} drawOn={animateRoute} {fade} {updateShot} {moveCamera} {setGeographicTime} />
+          annotation={(id, text) => patchLayer(id, { text })} {jump} drawOn={animateRoute} {fade} {updateShot} {moveCamera} {setGeographicTime} editRoute={editableRoute ? editRoute : undefined} />
       </aside>
     {/if}
   </main>
@@ -1110,6 +1240,15 @@
     {/if}
   </footer>
 
+  {#if menu === 'layer'}
+    <div class="menu layer-context" role="group" aria-label="Layer actions" bind:this={layerMenu}>
+      {#if editableRoute}<button onclick={editRoute}><Route size={15} /> Edit waypoints</button>{/if}
+      <button onclick={() => layerAction('duplicate')}>Duplicate</button>
+      <button onclick={() => layerAction('group')}>Group selected</button>
+      <button onclick={() => layerAction('ungroup')}>Ungroup selected</button>
+      <button onclick={() => layerAction('delete')}>Delete selected</button>
+    </div>
+  {/if}
   <dialog bind:this={dialog} class="studio-dialog" oncancel={(e) => { e.preventDefault(); dismiss(); }}>
     {#if modal === 'new'}
       <form onsubmit={newProject}>
@@ -1151,7 +1290,8 @@
 
 {#snippet layerRow(layer: Layer, child = false)}
   {@const Icon = typeIcon[layer.kind]}
-  <div class="layer-row" class:layer-selected={selection.includes(layer.id)} class:layer-off={!layer.visible} class:child-layer={child}>
+  <div class="layer-row" role="group" aria-label={layer.name} class:layer-selected={selection.includes(layer.id)} class:layer-off={!layer.visible} class:child-layer={child}
+    oncontextmenu={(event) => openLayerMenu(event, layer)}>
     <button class="icon visibility" aria-label={layer.visible ? 'Hide ' + layer.name : 'Show ' + layer.name} title={layer.visible ? 'Hide layer' : 'Show layer'} onclick={() => patchLayer(layer.id, { visible: !layer.visible })}>
       {#if layer.visible}<Eye size={14} />{:else}<EyeOff size={14} />{/if}
     </button>
@@ -1161,7 +1301,9 @@
       </button>
     {/if}
     <button class="layer-name" title={layer.name} onclick={(e) => { select(layer.id, e.shiftKey || e.metaKey || e.ctrlKey); selectedKeys = []; }}
-      oncontextmenu={(e) => { e.preventDefault(); if (!selection.includes(layer.id)) select(layer.id); menu = 'layer'; }}>
+      onkeydown={(event) => {
+        if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) void openLayerMenu(event, layer);
+      }}>
       <Icon size={15} class={layer.kind === 'route' ? 'route-icon' : ''} />
       <span>{layer.name}</span>
     </button>

@@ -199,3 +199,57 @@ test('loads a versioned remote dataset, verifies it and clears its cache', async
   await page.getByRole('button', { name: 'Clear remote cache' }).click();
   await expect(row).toContainText('Download');
 });
+
+test('anchors and dismisses layer menus and edits waypoints without resetting animation', async ({ page }) => {
+  await page.goto('/');
+  await loaded(page);
+  const row = page.getByRole('button', { name: 'Expedition Route', exact: true }).first();
+  const rowBox = (await row.boundingBox())!;
+  await row.click({ button: 'right', position: { x: 45, y: 10 } });
+  const menu = page.getByRole('group', { name: 'Layer actions' });
+  await expect(menu).toBeVisible();
+  const menuBox = (await menu.boundingBox())!;
+  expect(menuBox.x).toBeCloseTo(rowBox.x + 45, 0);
+  expect(menuBox.y).toBeCloseTo(rowBox.y + 10, 0);
+  await page.getByRole('button', { name: 'Safe area guides' }).click();
+  await expect(menu).toHaveCount(0);
+
+  await row.focus();
+  await page.keyboard.press('Shift+F10');
+  await expect(menu).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(row).toBeFocused();
+
+  await row.click({ button: 'right' });
+  await menu.getByRole('button', { name: 'Edit waypoints' }).click();
+  const waypoint = page.getByRole('button', { name: 'Waypoint 3', exact: true });
+  await expect(waypoint).toBeVisible();
+  const before = (await waypoint.boundingBox())!;
+  await page.mouse.move(before.x + 6, before.y + 6);
+  await page.mouse.down();
+  await page.mouse.move(before.x + 27, before.y - 11, { steps: 5 });
+  await page.mouse.up();
+  const moved = (await waypoint.boundingBox())!;
+  expect(moved.x).toBeGreaterThan(before.x + 15);
+
+  await page.getByRole('button', { name: 'Insert after' }).click();
+  const map = (await page.getByRole('application', { name: 'Interactive map canvas' }).boundingBox())!;
+  await page.mouse.click(map.x + map.width * .55, map.y + map.height * .42);
+  await expect(page.getByText('Waypoint 4 of 9')).toBeVisible();
+  await page.getByRole('button', { name: 'Delete waypoint' }).click();
+  await expect(page.getByText('Waypoint 4 of 8')).toBeVisible();
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await expect(waypoint).toHaveCount(0);
+
+  const exported = await download(page, () => page.getByRole('button', { name: 'Save project', exact: true }).click());
+  const edited = (JSON.parse(exported.bytes.toString()) as Project).shots[0];
+  const original = (JSON.parse(await readFile(
+    new URL('../../../assets/examples/Arctic Expedition.boreal', import.meta.url), 'utf8'
+  )) as Project).shots[0];
+  const route = (shot: Project['shots'][number]) => shot.layers.find((layer) => layer.kind === 'route')!;
+  expect(route(edited).points).toHaveLength(8);
+  expect(route(edited).points![2]).not.toEqual(route(original).points![2]);
+  expect(route(edited).style).toEqual(route(original).style);
+  expect(edited.tracks).toEqual(original.tracks);
+});

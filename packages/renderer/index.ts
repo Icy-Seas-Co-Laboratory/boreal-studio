@@ -214,12 +214,16 @@ export function projectedRenderer(sources: Map<string, FeatureCollection>): Scen
         ctx.strokeStyle = '#ffcb83';
         ctx.lineWidth = 2 * unit;
         ctx.setLineDash([7 * unit, 5 * unit]);
+        const path = getRoute(options.draft.route).at(1);
+        const segments = seams.has(scene.projection) ? splitAntimeridian(path) : [path];
         ctx.beginPath();
-        getRoute(options.draft.route).at(1).forEach((ll, i) => {
-          const [x, y] = view.project(ll);
-          if (i) ctx.lineTo(x, y);
-          else ctx.moveTo(x, y);
-        });
+        for (const segment of segments) {
+          segment.forEach((ll, index) => {
+            const [x, y] = view.project(ll);
+            if (index) ctx.lineTo(x, y);
+            else ctx.moveTo(x, y);
+          });
+        }
         ctx.stroke();
         options.draft.route.forEach((ll) => point(ctx, ...view.project(ll), 4 * unit, '#ffcb83', false));
       }

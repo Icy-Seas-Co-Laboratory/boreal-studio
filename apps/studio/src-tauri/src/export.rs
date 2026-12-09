@@ -4,9 +4,9 @@ use serde_json::Value;
 use std::{
     collections::HashMap,
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, ChildStdin, Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
@@ -44,13 +44,33 @@ pub struct RenderSettings {
 
 struct RenderJob {
     settings: RenderSettings,
+    video: Option<Video>,
     directory: TempDir,
     next_frame: u32,
 }
 
+struct Video {
+    input: Option<ChildStdin>,
+    child: Arc<Mutex<Child>>,
+    output: PathBuf,
+    log: PathBuf,
+}
+
+impl Drop for Video {
+    fn drop(&mut self) {
+        self.input.take();
+        if let Ok(mut child) = self.child.lock() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
 struct Entry {
     cancelled: Arc<AtomicBool>,
-    job: Option<RenderJob>,
+    job: Arc<Mutex<Option<RenderJob>>>,
+    child: Option<Arc<Mutex<Child>>>,
+    finishing: bool,
 }
 
 pub struct RenderJobs {
@@ -152,41 +172,96 @@ pub fn start_render(settings: RenderSettings, state: State<'_, RenderJobs>) -> R
     let parent = path.parent().unwrap();
     let pixels = u64::from(settings.width) * u64::from(settings.height);
     let workspace = (pixels * 4 + 65536) * u64::from(settings.frames);
+    // A video job writes only its encoded output. Its size depends on the footage.
     let required = if settings.format == Format::PngSequence {
         workspace
     } else {
-        workspace * 2
+        64 * 1024 * 1024
     };
     if fs2::available_space(parent).map_err(write_error)? < required {
         return Err(format!(
-            "Render preflight requires {:.1} GiB of free workspace.",
-            required as f64 / 1073741824.0
+            "Render needs at least {:.0} MiB of free space at the destination.",
+            required as f64 / 1048576.0
         ));
     }
     let mut active = state.active.lock().map_err(write_error)?;
     if !active.is_empty() {
         return Err("An export is already running.".into());
     }
-    let directory = tempfile::Builder::new()
-        .prefix(".boreal-render-")
-        .tempdir_in(parent)
-        .map_err(write_error)?;
+    let id = settings.id.clone();
+    let job = RenderJob::new(settings, &state.binary("ffmpeg"))?;
+    let child = job.video.as_ref().map(|video| Arc::clone(&video.child));
     active.insert(
-        settings.id.clone(),
+        id,
         Entry {
             cancelled: Arc::new(AtomicBool::new(false)),
-            job: Some(RenderJob {
-                settings,
-                directory,
-                next_frame: 0,
-            }),
+            job: Arc::new(Mutex::new(Some(job))),
+            child,
+            finishing: false,
         },
     );
     Ok(())
 }
 
+impl RenderJob {
+    fn new(settings: RenderSettings, encoder: &Path) -> Result<Self, String> {
+        let directory = tempfile::Builder::new()
+            .prefix(".boreal-render-")
+            .tempdir_in(
+                settings
+                    .destination
+                    .parent()
+                    .ok_or("Missing export directory.")?,
+            )
+            .map_err(write_error)?;
+        let video = if settings.format == Format::PngSequence {
+            None
+        } else {
+            Some(Video::start(encoder, directory.path(), &settings)?)
+        };
+        Ok(Self {
+            settings,
+            directory,
+            next_frame: 0,
+            video,
+        })
+    }
+
+    fn push(&mut self, frame: u32, bytes: &[u8]) -> Result<(), String> {
+        if frame != self.next_frame
+            || frame >= self.settings.frames
+            || bytes.len() < 24
+            || bytes.len() > 250_000_000
+            || !bytes.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR")
+            || u32::from_be_bytes(bytes[16..20].try_into().unwrap()) != self.settings.width
+            || u32::from_be_bytes(bytes[20..24].try_into().unwrap()) != self.settings.height
+        {
+            return Err("The frame index or PNG dimensions are invalid.".into());
+        }
+        if let Some(video) = &mut self.video {
+            let input = video
+                .input
+                .as_mut()
+                .ok_or("FFmpeg input has already closed.")?;
+            if let Err(error) = input.write_all(bytes) {
+                return Err(video.error(format!("Could not stream a frame to FFmpeg: {error}")));
+            }
+        } else {
+            let path = self.directory.path().join(format!("frame_{frame:06}.png"));
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(path)
+                .and_then(|mut file| file.write_all(bytes))
+                .map_err(write_error)?;
+        }
+        self.next_frame += 1;
+        Ok(())
+    }
+}
+
 #[tauri::command]
-pub fn push_frame(request: Request<'_>, state: State<'_, RenderJobs>) -> Result<(), String> {
+pub async fn push_frame(request: Request<'_>, state: State<'_, RenderJobs>) -> Result<(), String> {
     let header = |key| {
         request
             .headers()
@@ -199,31 +274,29 @@ pub fn push_frame(request: Request<'_>, state: State<'_, RenderJobs>) -> Result<
     let InvokeBody::Raw(bytes) = request.body() else {
         return Err("Expected PNG bytes.".into());
     };
-    let mut active = state.active.lock().map_err(write_error)?;
-    let job = active
-        .get_mut(id)
-        .and_then(|entry| entry.job.as_mut())
-        .ok_or("Render is not accepting frames.")?;
-    if frame != job.next_frame
-        || frame >= job.settings.frames
-        || bytes.len() < 24
-        || bytes.len() > 250_000_000
-        || !bytes.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR")
-        || u32::from_be_bytes(bytes[16..20].try_into().unwrap()) != job.settings.width
-        || u32::from_be_bytes(bytes[20..24].try_into().unwrap()) != job.settings.height
-    {
-        return Err("The frame index or PNG dimensions are invalid.".into());
+    if bytes.len() > 250_000_000 {
+        return Err("The frame exceeds the PNG size limit.".into());
     }
-    let path = job.directory.path().join(format!("frame_{frame:06}.png"));
-    OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .map_err(write_error)?
-        .write_all(bytes)
-        .map_err(write_error)?;
-    job.next_frame += 1;
-    Ok(())
+    let (job, cancelled) = {
+        let active = state.active.lock().map_err(write_error)?;
+        let entry = active
+            .get(id)
+            .filter(|entry| !entry.finishing)
+            .ok_or("Render is not accepting frames.")?;
+        (Arc::clone(&entry.job), Arc::clone(&entry.cancelled))
+    };
+    let bytes = bytes.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut job = job.lock().map_err(write_error)?;
+        if cancelled.load(Ordering::Acquire) {
+            return Err("Render cancelled.".into());
+        }
+        job.as_mut()
+            .ok_or("Render is not accepting frames.")?
+            .push(frame, &bytes)
+    })
+    .await
+    .map_err(write_error)?
 }
 
 #[tauri::command]
@@ -231,7 +304,10 @@ pub fn cancel_render(id: String, state: State<'_, RenderJobs>) -> Result<(), Str
     let mut jobs = state.active.lock().map_err(write_error)?;
     if let Some(entry) = jobs.get(&id) {
         entry.cancelled.store(true, Ordering::Release);
-        if entry.job.is_some() {
+        if let Some(child) = &entry.child {
+            let _ = child.lock().map_err(write_error)?.kill();
+        }
+        if !entry.finishing {
             jobs.remove(&id);
         }
     }
@@ -240,17 +316,26 @@ pub fn cancel_render(id: String, state: State<'_, RenderJobs>) -> Result<(), Str
 
 #[tauri::command]
 pub async fn finish_render(id: String, state: State<'_, RenderJobs>) -> Result<(), String> {
-    let encoder = state.binary("ffmpeg");
     let probe = state.binary("ffprobe");
     let shared = Arc::clone(&state.active);
     let (job, cancelled) = {
         let mut active = shared.lock().map_err(write_error)?;
-        let entry = active.get_mut(&id).ok_or("Render job is missing.")?;
-        let job = entry.job.take().ok_or("Render is already encoding.")?;
-        (job, Arc::clone(&entry.cancelled))
+        let entry = active
+            .get_mut(&id)
+            .filter(|entry| !entry.finishing)
+            .ok_or("Render is missing or already finalizing.")?;
+        entry.finishing = true;
+        (Arc::clone(&entry.job), Arc::clone(&entry.cancelled))
     };
     tauri::async_runtime::spawn_blocking(move || {
-        let result = finalize(job, &encoder, &probe, &cancelled);
+        let result = (|| {
+            let job = job
+                .lock()
+                .map_err(write_error)?
+                .take()
+                .ok_or("Render is missing.")?;
+            finalize(job, &probe, &cancelled)
+        })();
         shared.lock().map_err(write_error)?.remove(&id);
         result
     })
@@ -258,12 +343,100 @@ pub async fn finish_render(id: String, state: State<'_, RenderJobs>) -> Result<(
     .map_err(write_error)?
 }
 
-fn finalize(
-    job: RenderJob,
-    encoder: &Path,
-    probe: &Path,
-    cancelled: &AtomicBool,
-) -> Result<(), String> {
+impl Video {
+    fn start(encoder: &Path, directory: &Path, settings: &RenderSettings) -> Result<Self, String> {
+        let rate = format!("{}/{}", settings.numerator, settings.denominator);
+        let suffix = if settings.format == Format::Prores4444 {
+            "mov"
+        } else {
+            "mp4"
+        };
+        let output = directory.join(format!("result.{suffix}"));
+        let log = directory.join("encoder.log");
+        let mut process = command(encoder);
+        process.args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "image2pipe",
+            "-framerate",
+            &rate,
+            "-c:v",
+            "png",
+            "-i",
+            "pipe:0",
+        ]);
+        if settings.format == Format::Prores4444 {
+            process.args([
+                "-c:v",
+                "prores_ks",
+                "-profile:v",
+                "4",
+                "-pix_fmt",
+                "yuva444p10le",
+                "-alpha_bits",
+                "16",
+            ]);
+        } else {
+            process.args([
+                "-c:v",
+                "libx264",
+                "-crf",
+                "18",
+                "-pix_fmt",
+                "yuv420p",
+                "-movflags",
+                "+faststart",
+            ]);
+        }
+        let mut child = process
+            .arg(&output)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(File::create(&log).map_err(write_error)?)
+            .spawn()
+            .map_err(|error| format!("Could not start FFmpeg: {error}"))?;
+        let input = child.stdin.take();
+        Ok(Self {
+            input,
+            child: Arc::new(Mutex::new(child)),
+            output,
+            log,
+        })
+    }
+
+    fn error(&self, message: String) -> String {
+        let mut details = String::new();
+        if let Ok(file) = File::open(&self.log) {
+            let _ = file.take(6000).read_to_string(&mut details);
+        }
+        format!("{message} {details}")
+    }
+
+    fn finish(&mut self, cancelled: &AtomicBool) -> Result<(), String> {
+        self.input.take(); // EOF lets FFmpeg flush its encoder and container.
+        while !cancelled.load(Ordering::Acquire) {
+            if let Some(status) = self
+                .child
+                .lock()
+                .map_err(write_error)?
+                .try_wait()
+                .map_err(write_error)?
+            {
+                return if status.success() {
+                    Ok(())
+                } else {
+                    Err(self.error(format!("FFmpeg exited with {status}.")))
+                };
+            }
+            thread::sleep(Duration::from_millis(60));
+        }
+        Err("Render cancelled.".into())
+    }
+}
+
+fn finalize(mut job: RenderJob, probe: &Path, cancelled: &AtomicBool) -> Result<(), String> {
     let settings = &job.settings;
     if job.next_frame != settings.frames {
         return Err("Render is missing frames.".into());
@@ -271,81 +444,55 @@ fn finalize(
     if cancelled.load(Ordering::Acquire) {
         return Err("Render cancelled.".into());
     }
-    if settings.format == Format::PngSequence {
+    let source = if let Some(video) = &mut job.video {
+        video.finish(cancelled)?;
+        validate_video(probe, &video.output, settings)?;
+        &video.output
+    } else {
         fs::write(job.directory.path().join("sequence.json"), serde_json::to_string_pretty(&serde_json::json!({
             "firstFrame": settings.first_frame, "frameCount": settings.frames, "width": settings.width, "height": settings.height,
             "frameRate": { "numerator": settings.numerator, "denominator": settings.denominator },
             "alpha": "straight, where present"
         })).map_err(write_error)?).map_err(write_error)?;
-        return fs::rename(job.directory.path(), &settings.destination).map_err(write_error);
-    }
-    let rate = format!("{}/{}", settings.numerator, settings.denominator);
-    let suffix = if settings.format == Format::Prores4444 {
-        "mov"
-    } else {
-        "mp4"
+        job.directory.path()
     };
-    let output = job.directory.path().join(format!("result.{suffix}"));
-    let log = job.directory.path().join("encoder.log");
-    let mut process = command(encoder);
-    process.current_dir(job.directory.path()).args([
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-framerate",
-        &rate,
-        "-i",
-        "frame_%06d.png",
-    ]);
-    if settings.format == Format::Prores4444 {
-        process.args([
-            "-c:v",
-            "prores_ks",
-            "-profile:v",
-            "4",
-            "-pix_fmt",
-            "yuva444p10le",
-            "-alpha_bits",
-            "16",
-        ]);
-    } else {
-        process.args([
-            "-c:v",
-            "libx264",
-            "-crf",
-            "18",
-            "-pix_fmt",
-            "yuv420p",
-            "-movflags",
-            "+faststart",
-        ]);
+    if cancelled.load(Ordering::Acquire) {
+        return Err("Render cancelled.".into());
     }
-    let mut child = process
-        .arg(&output)
-        .stdout(Stdio::null())
-        .stderr(File::create(&log).map_err(write_error)?)
-        .spawn()
-        .map_err(|err| format!("Could not start FFmpeg: {err}"))?;
-    while !cancelled.load(Ordering::Acquire) {
-        if let Some(status) = child.try_wait().map_err(write_error)? {
-            if !status.success() {
-                let mut details = String::new();
-                if let Ok(file) = File::open(log) {
-                    let _ = file.take(6000).read_to_string(&mut details);
-                }
-                return Err(format!("FFmpeg exited with {status}. {details}"));
-            }
-            validate_video(probe, &output, settings)?;
-            if cancelled.load(Ordering::Acquire) {
-                return Err("Render cancelled.".into());
-            }
-            return fs::hard_link(output, &settings.destination).map_err(write_error);
+    publish(source, &settings.destination).map_err(|error| {
+        if error.kind() == io::ErrorKind::AlreadyExists {
+            "The destination already exists. Choose a new name.".into()
+        } else {
+            format!("Could not publish the render at the destination: {error}")
         }
-        thread::sleep(Duration::from_millis(80));
+    })
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn publish(source: &Path, destination: &Path) -> io::Result<()> {
+    use rustix::fs::{renameat_with, RenameFlags, CWD};
+    renameat_with(CWD, source, CWD, destination, RenameFlags::NOREPLACE).map_err(Into::into)
+}
+
+#[cfg(windows)]
+fn publish(source: &Path, destination: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::MoveFileW;
+    let wide = |path: &Path| -> io::Result<Vec<u16>> {
+        let mut path: Vec<_> = path.as_os_str().encode_wide().collect();
+        if path.contains(&0) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        path.push(0);
+        Ok(path)
+    };
+    let source = wide(source)?;
+    let destination = wide(destination)?;
+    // MoveFileW fails if the destination exists. Both buffers are NUL-terminated.
+    if unsafe { MoveFileW(source.as_ptr(), destination.as_ptr()) } == 0 {
+        return Err(io::Error::last_os_error());
     }
-    let _ = child.kill();
-    let _ = child.wait();
-    Err("Render cancelled.".into())
+    Ok(())
 }
 
 fn validate_video(binary: &Path, path: &Path, settings: &RenderSettings) -> Result<(), String> {
@@ -412,7 +559,6 @@ mod tests {
     use super::*;
 
     fn fixture(root: &Path, format: Format, name: &str) -> RenderJob {
-        let directory = tempfile::tempdir_in(root).unwrap();
         let settings = RenderSettings {
             id: "test".into(),
             destination: root.join(name),
@@ -424,28 +570,26 @@ mod tests {
             frames: 3,
             first_frame: 12,
         };
-        for frame in 0..settings.frames {
-            let file =
-                File::create(directory.path().join(format!("frame_{frame:06}.png"))).unwrap();
-            let mut encoder = png::Encoder::new(file, settings.width, settings.height);
-            encoder.set_color(png::ColorType::Rgba);
-            let mut png = encoder.write_header().unwrap();
-            let bytes: Vec<u8> = (0..4096)
-                .flat_map(|index| {
-                    if index % 64 < 32 {
-                        [0, 0, 0, 0]
-                    } else {
-                        [240, 160, 80, 255]
-                    }
-                })
-                .collect();
-            png.write_image_data(&bytes).unwrap();
+        let mut job = RenderJob::new(settings, &RenderJobs::new(None).binary("ffmpeg")).unwrap();
+        let mut image = Vec::new();
+        let mut encoder = png::Encoder::new(&mut image, 64, 64);
+        encoder.set_color(png::ColorType::Rgba);
+        let mut writer = encoder.write_header().unwrap();
+        let bytes: Vec<u8> = (0..4096)
+            .flat_map(|index| {
+                if index % 64 < 32 {
+                    [0, 0, 0, 0]
+                } else {
+                    [240, 160, 80, 255]
+                }
+            })
+            .collect();
+        writer.write_image_data(&bytes).unwrap();
+        writer.finish().unwrap();
+        for frame in 0..3 {
+            job.push(frame, &image).unwrap();
         }
-        RenderJob {
-            settings,
-            directory,
-            next_frame: 3,
-        }
+        job
     }
 
     #[test]
@@ -453,13 +597,7 @@ mod tests {
         let location = tempfile::tempdir().unwrap();
         let job = fixture(location.path(), Format::PngSequence, "test.png-sequence");
         let target = job.settings.destination.clone();
-        finalize(
-            job,
-            Path::new("ffmpeg"),
-            Path::new("ffprobe"),
-            &AtomicBool::new(false),
-        )
-        .unwrap();
+        finalize(job, Path::new("ffprobe"), &AtomicBool::new(false)).unwrap();
         assert!(target.join("frame_000002.png").is_file());
         assert!(!target.join("frame_000003.png").exists());
         let metadata: Value =
@@ -475,14 +613,31 @@ mod tests {
         let directory = job.directory.path().to_owned();
         let destination = job.settings.destination.clone();
         job.next_frame = 2;
-        let encoder = Path::new("ffmpeg");
         let probe = Path::new("ffprobe");
-        assert!(finalize(job, encoder, probe, &AtomicBool::new(false)).is_err());
+        assert!(finalize(job, probe, &AtomicBool::new(false)).is_err());
         assert!(!directory.exists());
         let job = fixture(location.path(), Format::PngSequence, "test.png-sequence");
         let directory = job.directory.path().to_owned();
-        assert!(finalize(job, encoder, probe, &AtomicBool::new(true)).is_err());
+        assert!(finalize(job, probe, &AtomicBool::new(true)).is_err());
         assert!(!destination.exists() && !directory.exists());
+    }
+
+    #[test]
+    fn publishing_does_not_replace_an_existing_file_or_directory() {
+        let location = tempfile::tempdir().unwrap();
+        let source = location.path().join("staged.mov");
+        let target = location.path().join("finished.mov");
+        fs::write(&source, b"new output").unwrap();
+        fs::write(&target, b"existing output").unwrap();
+        assert!(publish(&source, &target).is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"existing output");
+        assert_eq!(fs::read(&source).unwrap(), b"new output");
+
+        let job = fixture(location.path(), Format::PngSequence, "test.png-sequence");
+        fs::create_dir(&job.settings.destination).unwrap();
+        let destination = job.settings.destination.clone();
+        assert!(finalize(job, Path::new("ffprobe"), &AtomicBool::new(false)).is_err());
+        assert_eq!(fs::read_dir(destination).unwrap().count(), 0);
     }
 
     #[test]
@@ -494,7 +649,8 @@ mod tests {
         let ffprobe = jobs.binary("ffprobe");
         for (format, name) in [(Format::Prores4444, "test.mov"), (Format::H264, "test.mp4")] {
             let job = fixture(location.path(), format, name);
-            finalize(job, &ffmpeg, &ffprobe, &AtomicBool::new(false)).unwrap();
+            assert!(!job.directory.path().join("frame_000000.png").exists());
+            finalize(job, &ffprobe, &AtomicBool::new(false)).unwrap();
         }
         let output = command(&ffmpeg)
             .args(["-v", "error", "-i"])

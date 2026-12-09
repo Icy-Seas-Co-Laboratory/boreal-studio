@@ -38,7 +38,7 @@ MapLibre GL JS 6.21.0 was available during implementation. Its custom planar CRS
 
 Playback selects an integer frame from elapsed clock time and may skip frames under load. Export visits every frame in order. The exact timestamp for frame `n` is `n × denominator / numerator` seconds. The engine clamps the ends of keyed properties, linearly interpolates scalar and RGB values, wraps heading and longitude along the shorter angular arc, and offers hold and three easing choices. Geographic time is a separate UTC timestamp and can be keyed independently. It is metadata until time-varying sources are implemented.
 
-Export uses a separate canvas at output dimensions. PNG bytes carry straight alpha, while the canvas implementation handles premultiplication internally. Selection state, backdrop, preview controls and guides are outside the render surface. Native encoding stages one PNG at a time and uses the rational frame rate passed to FFmpeg. Desktop output is validated before publication. Browser ZIP export is limited to 512 MiB.
+Export uses a separate canvas at output dimensions. PNG bytes carry straight alpha, while the canvas implementation handles premultiplication internally. Selection state, backdrop, preview controls and guides are outside the render surface. Native video encodes PNG frames as a bounded stream to FFmpeg at the exact rational frame rate. Native PNG sequences write numbered files to a temporary directory. Desktop output is validated before publication. Browser ZIP export is limited to 512 MiB.
 
 ## Remaining work
 

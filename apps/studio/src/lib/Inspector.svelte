@@ -3,14 +3,14 @@
   import { fps, timecode } from '../../../../packages/animation';
   import { frameRates, type Camera, type Layer, type Property, type Shot, type Style } from '../../../../packages/scene';
   let {
-    shot, evaluated, selected, frame, autoKey, setAutoKey, camera, applyStyle, addKey, rename, annotation, jump, drawOn, fade, updateShot, moveCamera, setGeographicTime
+    shot, evaluated, selected, frame, autoKey, setAutoKey, camera, applyStyle, addKey, rename, annotation, jump, drawOn, fade, updateShot, moveCamera, setGeographicTime, editRoute
   }: {
     shot: Shot; evaluated: Shot; selected: string; frame: number; autoKey: boolean;
     setAutoKey: () => void; camera: (properties: Partial<Camera>) => void;
     applyStyle: (id: string, properties: Partial<Style>) => void; addKey: (target: string, property: Property) => void;
     rename: (name: string) => void; annotation: (id: string, text: string) => void; jump: (id: string) => void;
     drawOn: (id: string, start: number, duration: number) => void; fade: (id: string) => void;
-    updateShot: (values: Partial<Shot>) => void; moveCamera: (direction: 'in' | 'out') => void; setGeographicTime: (value: number) => void;
+    updateShot: (values: Partial<Shot>) => void; moveCamera: (direction: 'in' | 'out') => void; setGeographicTime: (value: number) => void; editRoute?: () => void;
   } = $props();
   const rawLayer = $derived(shot.layers.find((item) => item.id === selected));
   const layer = $derived(evaluated.layers.find((item) => item.id === selected));
@@ -63,7 +63,9 @@
           {#if layer.kind === 'marker'}
             <label class="field"><span>Label</span><input aria-label="Annotation text" value={layer.text ?? ''} disabled={layer.locked} maxlength="500" onchange={(e) => annotation(current.id, e.currentTarget.value)} /></label>
           {/if}
-          {#if layer.kind === 'route'}<div class="field"><span>Waypoints</span><span class="field-value">{layer.points?.length}</span></div>{/if}
+          {#if layer.kind === 'route'}<div class="field"><span>Waypoints</span><span class="field-value">{layer.points?.length}</span></div>
+            {#if editRoute}<button class="secondary" onclick={editRoute}>Edit waypoints</button>{/if}
+          {/if}
         </div>
       </details>
       <details open>

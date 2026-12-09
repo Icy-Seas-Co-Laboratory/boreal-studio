@@ -7,11 +7,13 @@ Use a native build host or a supported cross-compilation configuration. See the 
 | Target | Bundle | Validation |
 | --- | --- | --- |
 | macOS Apple Silicon | `.app` and optionally DMG | Local Apple Silicon build, native project round trip and 4K ProRes export |
-| macOS Intel | `.app` and optionally DMG | Unverified |
-| Windows x86-64 | WiX MSI or NSIS setup | Unverified |
-| Linux x86-64 | AppImage, deb or RPM | Unverified |
+| macOS Intel | DMG | GitHub build target |
+| Windows x86-64 | NSIS setup | GitHub build target |
+| Linux x86-64 | AppImage and deb | GitHub build target |
 
-The default macOS build uses an ad hoc signature for local use. A distributed release requires its own signing and notarization setup.
+The [Desktop builds workflow](../.github/workflows/desktop.yml) builds all four targets on pull requests and pushes to `main`. Open its **Artifacts** section to download installers. Version tags (`v*`) and manual runs from `main` with **Sign and notarize macOS installers** enabled also produce Developer ID-signed, notarized macOS installers. GitHub verifies the app signature, Gatekeeper assessment, and stapled notarization ticket before uploading the signed DMG.
+
+Mac signing uses the `desktop-release` environment with `APPLE_CERTIFICATE` (base64 PKCS#12), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_API_ISSUER`, `APPLE_API_KEY`, and `APPLE_API_PRIVATE_KEY` (base64 PKCS#8). The default local build uses an ad hoc signature. Windows installers and Linux packages use the unsigned build jobs.
 
 Rust owns native project file access and encoder processes. The application uses native dialogs. Development needs Node/npm and Rust, and a normal release launch uses the bundled program and WebView. The macOS deployment needs a WebKit version compatible with the frontend’s JavaScript and Canvas APIs.
 
@@ -39,6 +41,6 @@ FFmpeg’s license depends on build options and linked components. A build using
 
 ## Export workspace and alpha verification
 
-Native rendering creates a temporary workspace alongside the destination. Use a filesystem that supports ordinary directory renames and hard links for video publication. Preflight uses a conservative uncompressed-size estimate and allows additional space for video encoding. The job stages the PNGs, validates the finished video, then publishes the output. Cancellation cleans staging on a normal app run. After a crash, orphaned `.boreal-render-*` folders can be removed once the corresponding render is inactive.
+Native video rendering streams one PNG at a time to FFmpeg over a pipe. It stages only the encoded video and encoder log beside the destination, with 64 MiB free required to start. Enough free space for the finished movie is still required. The encoder reports disk errors and failed jobs are discarded. PNG sequence exports still reserve space for the individual frames. Once validated, the completed output is moved into place without overwriting existing paths or requiring hard links. Cancellation stops FFmpeg and cleans its temporary workspace. After a crash, orphaned `.boreal-render-*` folders can be removed once the corresponding render is inactive.
 
 Use a timeline configured for the shot’s frame rate when importing a PNG sequence. For ProRes, use the editor’s straight-alpha interpretation and check playback over both dark and light plates. The browser and native tests inspect transparent output at the pixel level. The Apple Silicon smoke test exported 240 consecutive UHD frames at 24 fps. ffprobe reported 10.000 seconds and a ProRes 4444 alpha pixel format. A frame from that MOV was composited over light and dark plates for inspection. Rasterization, text metrics and antialiasing can differ between WebView implementations.
